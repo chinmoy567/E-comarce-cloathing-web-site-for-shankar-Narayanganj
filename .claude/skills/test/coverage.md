@@ -4,7 +4,9 @@ What must be tested, by risk area (Part 1) and by implementation spec (Part 2).
 
 A slice's own `## Tests required` and `## Acceptance criteria` lists in `.claude/implementation specs/NN-*.md` are the contract — read them in full. This file adds the cross-slice checklists and, per spec, the items most often skipped or done wrong. `R#` refers to `recipes.md`.
 
-The build order is **01–10, 21, 11–20**: spec 21 (shipping) is built before 11, which calls it.
+The build order is **01–10, 21, 11–20**: spec 21 (shipping) is built before 11, which calls it. The Laravel conversion follows spec 23 §11, which walks the same order.
+
+> **Original suites.** Where this file says a suite "exists" (`*.test.ts`), it means the original Vitest suite in `backend/tests/` or `frontend/tests/`. In the Laravel build those are the **checklist to port**: each gets a Pest counterpart in the same spec folder (`tests/spec-NN-…/`) before the original is retired (spec 23 §9). New tests are Pest only.
 
 ---
 
@@ -35,7 +37,7 @@ Read `07-order-state-machine.md` §5.21 in full first. Specs 11 (initial states)
 - **Coupon usage** is recorded at creation and never restored — not on payment rejection, cancel, or return (§8.26, §8.27).
 - **Cancellation with a live shipment** (§5.21.7): the courier's Cancel Shipment is called. Cancellation is blocked or escalated when the courier can't cancel, and fails closed when no cancellation port exists.
 - **COD discrepancy** (§5.21.3) is computed, not stored. Manual resolution to `PAID_COLLECTED` or `REJECTED` keeps `DELIVERED`.
-- **Authorization and enforcement**: the §5.21.9 permission and the actor type (user vs system) are both enforced. Direct status writes are blocked by a trigger (S3).
+- **Authorization and enforcement**: the §5.21.9 permission and the actor type (user vs system) are both enforced. Direct status writes are blocked by the MySQL trigger (S3), or by the model guard + `arch()` test where the host forbids triggers.
 - **Courier sync is idempotent**, for both duplicate and out-of-order updates (§4.6; R11).
 - **History row per transition**: previous, new, timestamp, actor, and reason where applicable (§5.21.11).
 - **`Purchase` fires exactly once on `CONFIRMED`** (§6.3; R13), and guest and registered orders behave identically.
@@ -50,15 +52,15 @@ Read `06-rbac.md` §5.10–5.19; the §5.18 matrix is authoritative, and §5.16 
   - **Manager vs another Manager** (§5.11, §5.14 rule 2): create, update, delete, or set permissions.
 - **Self-escalation ban** (§5.15 rules 4, 7), at creation and at later change. No API accepts a `role` field: a body carrying one is rejected (spec 03 acceptance 16).
 - **Grantor cannot exceed own permissions** (§5.15 rule 6): the grant call itself fails, and no `user_permissions` row is written.
-- **Protected system Admin** (§5.12.3) is refused through every Manager-management endpoint, including when the caller is an Admin. The data-layer halves already exist: `schema.identity.test.ts` (single `is_system_admin`) and `users.repository.test.ts` (`create` can't mint one).
+- **Protected system Admin** (§5.12.3) is refused through every Manager-management endpoint, including when the caller is an Admin. The data-layer halves were in the original `schema.identity.test.ts` (single `is_system_admin`, now the `system_admin_flag` generated-column unique) and `users.repository.test.ts` (`create` can't mint one).
 - **Idempotent Admin seed** (§5.12.2): run it twice, and concurrently → one Admin, no error.
-- **Role enum at the data layer** (§5.19): exists in `schema.identity.test.ts` and `enums.parity.test.ts`.
-- **`courier.manage` ≠ `courier.select`** (§5.16): the seed level exists in `permissions.seed.test.ts`; route level is in spec 03 test 8 and spec 14 test 15.
+- **Role constraint at the data layer** (§5.19): the role `CHECK` rejects `SUPER_ADMIN`/`STAFF` on a raw insert (MySQL 3819), plus the enum-parity test (original: `schema.identity.test.ts`, `enums.parity.test.ts`).
+- **`courier.manage` ≠ `courier.select`** (§5.16): the seed level is the permission-seed test (original: `permissions.seed.test.ts`); route level is in spec 03 test 8 and spec 14 test 15.
 - **Stray `NO`-tier grant**: a row inserted directly is ignored by effective-permission resolution (spec 03 test 14).
 - **Session scope** (§2.4): a customer token is rejected on `/api/admin/*`, and vice versa.
 - **Session security**: login non-enumeration (§11.2); refresh rotation with reuse detection that revokes the chain (§11.7); password change invalidates sessions.
 - **Audit** on every grant, revoke, create, delete and role change (§5.15 rule 10).
-- **Frontend hiding is not a boundary** (§5.15, §5.17). Call the highest-risk endpoints directly with `supertest` as an unauthorized actor: payment verify/reject, order confirm/cancel, Manager create/delete, permission assign.
+- **Frontend hiding is not a boundary** (§5.15, §5.17). Call the highest-risk routes directly with Laravel's test client (`actingAs($user, 'admin')->post(...)`) as an unauthorized actor: payment verify/reject, order confirm/cancel, Manager create/delete, permission assign.
 
 ### 3. Money — coupons, cart pricing, shipping, totals — tier 3
 
@@ -155,7 +157,7 @@ Read `11-security-hardening.md`, `02-customer.md` §2.5/§2.9, and `09-fraud-ris
 - **Controls**: the limiter is per customer; the `customer.risk.check` permission; guest parity; an audit row; no status side effects.
 
 **Injection and input** (§11.6):
-- `.strict()` rejects unknown fields (exists: `app.test.ts`).
+- `BaseFormRequest` rejects unknown fields (original: `app.test.ts`).
 - Search terms with quotes, `%`, `--` and tsquery operators are bound as parameters.
 - Sort keys come from an allowlist.
 - HTML is sanitized: script tags, event handlers, `javascript:` URLs.
@@ -176,7 +178,7 @@ Read `11-security-hardening.md`, `02-customer.md` §2.5/§2.9, and `09-fraud-ris
 - **Storefront and SEO** (spec 07):
   - **Visibility**: each visibility leak path is tested separately; hidden returns 404, never 403.
   - **Payload**: exact key sets for `PublicProductSummary` and `PublicProductDetail`.
-  - **URLs**: slug 301; one canonical on the configured domain via `absoluteUrl()` from `site.ts`, with products canonical at `/p/[slug]` even when reached through a category path.
+  - **URLs**: slug 301; one canonical on the configured domain via `SiteUrl::canonical()` from `config/site.php`, with products canonical at `/product/{slug}` even when reached through a category path.
   - **Metadata**: per-entity metadata differs; JSON-LD matches the visible price and availability; titles come from `pageTitle()` → `<Page> | Frabrilike`.
   - **Crawling**: the sitemap excludes Inactive products but keeps out-of-stock ones; robots disallows `/admin` and `/api`.
 - **CMS** (spec 17):
@@ -191,7 +193,7 @@ Read `11-security-hardening.md`, `02-customer.md` §2.5/§2.9, and `09-fraud-ris
 - **WhatsApp** (spec 19):
   - **Link builder** (pure function): the exact template, clean omissions, an `encodeURIComponent` round trip including Bangla, and the canonical URL.
   - **Config**: fails closed when the number is unset, empty, whitespace, or malformed.
-  - **Markup** via `renderToStaticMarkup` (SKILL A.1): stock-driven button pairing; `<a target="_blank" rel="noopener noreferrer">`; no `window.open`; no customer data.
+  - **Markup** from the rendered product page (`$this->get("/product/{slug}")`): stock-driven button pairing; `<a target="_blank" rel="noopener noreferrer">`; no `window.open`; no customer data.
   - **Scans**: single source and no backend footprint (R14).
 - **Reports** (spec 20):
   - **Figures**: revenue recognition per status (delivered = revenue; pending/confirmed/processing = pipeline; cancelled/returned = neither); discounted amounts; status buckets that match the enums.
@@ -205,13 +207,13 @@ Read `11-security-hardening.md`, `02-customer.md` §2.5/§2.9, and `09-fraud-ris
 
 Each entry gives the dominant shapes (SKILL A.3), the recipes, and then the **traps**: items that are easy to skip, or that pass while testing the wrong thing. Schema literals are `specNN_<area>`.
 
-**01 Foundation** — S4, plus S3 for migrations. Suites exist: `app.test.ts`, `env.test.ts`, `pagination.test.ts`, `migrate.test.ts`, `health.repository.test.ts`, `frontend/tests/apiClient.test.ts`.
+**01 Foundation** — S4, plus S3 for migrations. Original suites to port: `app.test.ts`, `env.test.ts`, `pagination.test.ts`, `migrate.test.ts`, `health.repository.test.ts`, `frontend/tests/apiClient.test.ts` (the last becomes a check of `resources/js/api.js` behaviour through the JSON routes it calls).
 Traps:
-- Test 2's "does not start listening" half is untested: `env.test.ts` covers parsing only. It needs a child process — run `src/server.ts` via `tsx` with a required variable unset, then assert exit code 1, the variable named on stderr, and no `API listening` line.
+- Test 2 (config validation): assert that booting with a required key missing (`APP_KEY`, `DB_DATABASE`) throws at startup naming the key and printing no value — run `php artisan about` in a child process with the key unset and assert the exit code and output.
 
-**02 Core schema** — S3 + S1; all ten required tests are in `vitest.spec02.config.ts`. These are the reference suites for S1 and S3.
+**02 Core schema** — S3 + S1; all ten required tests in `tests/spec-01-auth/` and `tests/shared/` (`<testsuite>` entries in `phpunit.xml`). These are the reference suites for S1 and S3.
 
-**Geography** (migration 0003; pre-work for 08/14) — `test:spec08geo` runs `geography.repository.test.ts`, `geography.api.test.ts` and `courierLocationMapping.test.ts`, which use the legacy idiom (SKILL A.3). ADM4 union/ward is skipped by design: no authoritative dataset exists.
+**Geography** (migration 0003; pre-work for 08/14) — the original `geography.repository.test.ts`, `geography.api.test.ts` and `courierLocationMapping.test.ts` are ported to `tests/spec-01-auth/Geography*Test.php` (seeded with `GeographySeeder`). ADM4 union/ward is skipped by design: no authoritative dataset exists.
 
 **03 Admin auth, RBAC, Manager accounts** — S2 + S1; recipes R9, R7, R1, R11, R15.
 Traps:
@@ -226,8 +228,8 @@ Traps:
 - Admin login bodies are byte-identical for a wrong password and an unknown identifier.
 - The seed runs twice and concurrently.
 - A reused refresh token revokes the chain.
-- `npm run admin:reset-password` is a CLI, not an endpoint. Test the script's function directly: it is scoped to `is_system_admin`, forces a password change, revokes sessions, and writes an `OUT_OF_BAND_ADMIN_RESET` audit row. Also assert that no HTTP route exposes it.
-- Move MATRIX to `tests/helpers/rbacMatrix.ts`.
+- `php artisan admin:reset-password` is an Artisan command, not a route. Test it with `$this->artisan('admin:reset-password')->expectsQuestion(...)->assertExitCode(0)`: it is scoped to `is_system_admin`, forces a password change, deletes that user's `sessions` rows, and writes an `OUT_OF_BAND_ADMIN_RESET` audit row.
+- Keep MATRIX in `tests/Support/RbacMatrix.php`.
 
 **04 Rate limiting & hardening** — S2 + S4; recipes R8, R7, R12 (SSRF).
 Traps:
@@ -259,7 +261,7 @@ Traps:
   - an unmapped object type fails closed.
 - **Integrity**: exactly one primary image under concurrency; reorder is total and atomic; deleting a product cascades to its objects.
 
-**07 Storefront & SEO** — S2 + frontend S4 (pure builders, `renderToStaticMarkup`); recipes R6, R8, R14.
+**07 Storefront & SEO** — S2 on the Blade pages (rendered HTML + view data) and S4 for pure builders (SEO/JSON-LD/canonical); recipes R6, R8, R14.
 Traps:
 - Each visibility path × each surface (list, search, detail, sitemap) is its own test.
 - Hidden returns 404, identical to a nonexistent id.
@@ -329,10 +331,10 @@ Traps:
   - shipping can't make a coupon qualify.
 - **Stability**:
   - a rate change after placement leaves the order unchanged;
-  - two calls in one transaction agree (`now()` is fixed);
+  - two calls with the same pinned clock agree (`$this->travelTo(...)`);
   - a concurrent rate insert can't produce an order that violates the total `CHECK`.
 - **Controls**:
-  - `.strict()` rejects client shipping and total fields;
+  - the Form Request rejects client shipping and total fields (unknown-field rule);
   - `system.configure` is required on every admin write;
   - a second default zone is rejected structurally.
 
@@ -361,10 +363,10 @@ Traps:
   - a customer can't set payment status;
   - an Order Number with the wrong phone looks exactly like an unknown one.
 
-**12 State machine** — S1 + S3 (the trigger); recipes R10, R3, R13, R1.
+**12 State machine** — S1 + S3 (the trigger, or the fallback guard); recipes R10, R3, R13, R1.
 Traps: Part 1 §1 in full, especially:
 - invalid transitions as the full complement;
-- `driveTo` through the service (the trigger blocks direct writes);
+- `driveTo` through the service (the guard blocks direct writes);
 - atomic cascades and the no-cascade regressions;
 - stock restored only from `CONFIRMED`/`PROCESSING`;
 - actor type enforced in both directions;
@@ -427,7 +429,7 @@ Traps:
 
 **16 Risk check** — S2 + S1; recipes R12, R6, R8, R9. Traps: Part 1 §4 "Risk check" in full.
 
-**17 CMS homepage** — S2 + S1 + S3 + frontend markup; recipes R4, R3, R6, R9, R14.
+**17 CMS homepage** — S2 + S1 + S3 + rendered Blade markup; recipes R4, R3, R6, R9, R14.
 Traps:
 - **Visibility**:
   - evaluated with server time, one test per campaign non-visible state;
@@ -445,7 +447,7 @@ Traps:
 
 **18 Meta Pixel & CAPI** — S1 + S2; recipes R13, R12, R6, R5. Traps: Part 1 §5 "Meta", plus a re-confirm attempt (an invalid transition) sends nothing, and the homepage does not double-fire content views.
 
-**19 WhatsApp** — frontend S4 + `renderToStaticMarkup` + R14.
+**19 WhatsApp** — S4 for `WhatsAppLink` + rendered product-page markup + R14.
 Traps:
 - **Template**: size-only and colour-only omissions are separate tests.
 - **Encoding**: the round trip covers `&`, `#`, `?`, quotes, and Bangla.

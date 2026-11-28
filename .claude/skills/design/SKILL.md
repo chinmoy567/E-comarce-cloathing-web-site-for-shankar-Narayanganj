@@ -14,6 +14,8 @@ priority: high
 **Status**: Complete Design System  
 **Version**: 1.0  
 
+> **Implementation in this stack.** The design system below is unchanged by the move to Laravel. It is implemented with **Tailwind CSS** tokens in `laravel/tailwind.config.js` (the exact colours, spacing, breakpoints and Inter font listed here), **Blade components** in `resources/views/components/` for every reusable element (`<x-button>`, `<x-form.input>`, `<x-product-card>`, `<x-modal>`, header, footer, bottom navigation), and **Alpine.js** only where an element needs interaction without a page reload. CSS/JS are built locally with Vite (`npm run build`) and the minified files in `public/build/` are deployed. The HTML/CSS snippets at the end of this file show the target markup and styles; in the codebase they live as Blade components using the Tailwind token classes, not as hand-written CSS per page.
+
 ---
 
 ## 🏷️ BRAND IDENTITY
@@ -24,7 +26,7 @@ priority: high
 | Domain | **frabrilike.com** |
 
 The wordmark/logo in the header, the footer brand line, page titles and any other visible
-site name render **Frabrilike** — read from `frontend/src/lib/site.ts`, never typed inline.
+site name render **Frabrilike** — read from `config('site.name')` (`config/site.php`), never typed inline.
 Never show a placeholder such as "Fashion Store", "Clothing Store" or
 "E-commerce Platform". Full definition: `01-overview.md` §1.0.
 
@@ -1342,6 +1344,8 @@ Before building any component or page:
 ---
 
 ## 🔧 COMMON CODE SNIPPETS
+
+Reference markup and styles. In the Laravel codebase each snippet is a Blade component (`resources/views/components/…`) styled with the Tailwind token classes; the raw CSS shows the intended values.
 
 ### Primary Button (HTML)
 ```html

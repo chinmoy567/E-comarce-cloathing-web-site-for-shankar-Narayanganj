@@ -1,6 +1,6 @@
 ---
 name: backend
-description: Backend implementation strategy for this Bangladesh e-commerce platform — Express/TypeScript layering, the order/payment/shipment state machine, RBAC enforcement, courier abstraction, and cross-cutting business rules that must be checked before any backend feature ships, per .claude/project requirment documents/
+description: Backend implementation strategy for this Bangladesh e-commerce platform — Laravel 12 / PHP 8.3 layering (routes, middleware, controllers, Form Requests, services, Eloquent), the order/payment/shipment state machine, RBAC enforcement, courier abstraction, and cross-cutting business rules that must be checked before any backend feature ships, per .claude/project requirment documents/
 type: skill
 version: 1.0
 priority: high
@@ -17,11 +17,14 @@ Read the matching numbered doc in `.claude/project requirment documents/` for th
 
 ## 1. Fixed Stack (Section 1.1)
 
-Node.js, Express.js, **TypeScript only**, REST API, PostgreSQL via Supabase accessed **only** through the Express layer with the service-role key. No second database, no second backend framework, no direct client-to-Supabase access. See the `database` skill for schema-level conventions and the `security` skill for why RLS is not the authorization mechanism here.
+PHP 8.3 + Laravel 12, MySQL 8 (MariaDB 10.6+ compatible) accessed **only** through the Laravel application, on one shared cPanel host (no Redis, no long-running processes; queues and schedules run from cron). Laravel is the business-logic authority; Blade renders pages and a few JSON routes serve Alpine.js and courier webhooks. No second database, no second backend framework, no browser access to the database. See the `database` skill for schema-level conventions and the `security` skill for where authorization lives (middleware, gates, policies — never only in a view). The original Express/Next.js code in `backend/`/`frontend/` is the reference for the conversion (spec 23), not a place to add features.
 
 ## 2. Layering
 
-- Routes → controllers → services → data access — don't collapse layers (business logic in a route handler) or skip layers (a controller reaching directly into raw SQL when a service should own that).
+- Routes → middleware → controllers → Form Requests → services → Eloquent models — don't collapse layers (business logic in a route closure or controller) or skip layers (a controller building queries or writing rows when a service should own that). Controllers use only `$request->validated()`.
+- Status columns are written only by `App\Services\Orders\OrderStateMachine` (spec 12).
+- Multi-step writes run inside `DB::transaction()`; rows that must be serialized use `lockForUpdate()`; no outbound HTTP call (courier, Meta, risk provider, SMTP) happens inside a transaction.
+- Slow or retry-sensitive work goes to the database queue (drained by the cron scheduler); a job that must never repeat a side effect sets `$tries = 1`.
 - Business logic lives on the backend, always — the frontend never independently computes prices, totals, discounts, or stock availability as an authoritative value (this is enforced from the frontend side too, per the `frontend` skill, but the backend must never assume the frontend already validated something).
 
 ## 3. Order/Payment/Shipment State Machine (`07-order-state-machine.md`, Section 5.21) — highest priority
@@ -54,7 +57,7 @@ Node.js, Express.js, **TypeScript only**, REST API, PostgreSQL via Supabase acce
 
 ## 7. Fraud/Risk Check (`09-fraud-risk-check.md`, Section 7)
 
-- Risk-check results are cached within the documented TTL (7.6), not re-fetched from the external API on every request.
+- Risk-check results are cached per customer (7.6) and reused; a fresh check happens only on an explicit Admin/Manager action (spec 16 — there is no automatic TTL expiry).
 - External API failure degrades gracefully per the doc (7.8) — never crashes or blocks order processing.
 - `raw_result` is stored for audit but never returned to the frontend verbatim beyond what 7.5 defines as displayable.
 
@@ -66,7 +69,7 @@ Node.js, Express.js, **TypeScript only**, REST API, PostgreSQL via Supabase acce
 
 ## 9. Security Cross-Cutting Rules
 
-See the `security` skill for the full list — the backend-specific highlights: every endpoint validates input against an explicit schema before touching business logic (Section 11.6), rate limiting on auth/OTP/payment/checkout endpoints (Section 11.3), secrets never logged or returned in API responses, SQL injection prevented even via the Supabase client (no raw string concatenation).
+See the `security` skill for the full list — the backend-specific highlights: every write validates input through a Form Request that rejects unknown fields before touching business logic (Section 11.6), named `RateLimiter` limiters on auth/OTP/payment/checkout routes on the database cache store (Section 11.3), CSRF on every web form, secrets only in `.env` (read via `config()`), never logged or returned, and SQL injection prevented by Eloquent/query-builder bindings (no raw string concatenation).
 
 ## 10. Track Order / Public Endpoints (`04-courier-shipment.md`, Section 4.14–4.16)
 
