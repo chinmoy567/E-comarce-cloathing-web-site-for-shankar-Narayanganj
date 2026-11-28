@@ -67,21 +67,88 @@ describe('firePixelPurchase()', () => {
 });
 
 describe('initPixel()', () => {
-  it('is a no-op without a Pixel ID', async () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const pixelsResponse = (data: unknown) => ({ ok: true, json: async () => ({ data }) });
+  const inits = () =>
+    ((win.fbq as unknown as { queue: unknown[][] }).queue ?? []).filter((c) => c[0] === 'init').map((c) => c[1]);
+
+  it('loads nothing without managed pixels or an env Pixel ID', async () => {
     delete win.fbq;
+    fetchMock.mockResolvedValueOnce(pixelsResponse({ pixelIds: [], managed: false }) as never);
     const { initPixel } = await import('../src/lib/analytics');
     initPixel();
+    await settle();
     expect(win.fbq).toBeUndefined();
   });
 
-  it('is idempotent: a second call does not re-init', async () => {
-    process.env.NEXT_PUBLIC_META_PIXEL_ID = '123';
+  it('inits every enabled pixel from the backend, ignoring the env ID, and never sees a token', async () => {
+    process.env.NEXT_PUBLIC_META_PIXEL_ID = '9999999999';
     delete win.fbq;
+    fetchMock.mockResolvedValueOnce(pixelsResponse({ pixelIds: ['1111111111', '2222222222', 'bad-id'], managed: true }) as never);
     const { initPixel } = await import('../src/lib/analytics');
     initPixel();
+    await settle();
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe('https://api.example.test/api/analytics/pixels');
+    expect(inits()).toEqual(['1111111111', '2222222222']);
+  });
+
+  it('falls back to NEXT_PUBLIC_META_PIXEL_ID when the backend has no managed pixels', async () => {
+    process.env.NEXT_PUBLIC_META_PIXEL_ID = '9999999999';
+    delete win.fbq;
+    fetchMock.mockResolvedValueOnce(pixelsResponse({ pixelIds: [], managed: false }) as never);
+    const { initPixel } = await import('../src/lib/analytics');
+    initPixel();
+    await settle();
+    expect(inits()).toEqual(['9999999999']);
+  });
+
+  it('falls back to NEXT_PUBLIC_META_PIXEL_ID when the lookup fails', async () => {
+    process.env.NEXT_PUBLIC_META_PIXEL_ID = '9999999999';
+    delete win.fbq;
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    const { initPixel } = await import('../src/lib/analytics');
+    initPixel();
+    await settle();
+    expect(inits()).toEqual(['9999999999']);
+  });
+
+  it('loads nothing when pixels are managed but all disabled (matches the server)', async () => {
+    process.env.NEXT_PUBLIC_META_PIXEL_ID = '9999999999';
+    delete win.fbq;
+    fetchMock.mockResolvedValueOnce(pixelsResponse({ pixelIds: [], managed: true }) as never);
+    const { initPixel } = await import('../src/lib/analytics');
+    initPixel();
+    await settle();
+    expect(win.fbq).toBeUndefined();
+  });
+
+  it('replays a track() made while pixel IDs were loading, with the same event_id as the backend copy', async () => {
+    delete win.fbq;
+    fetchMock.mockResolvedValueOnce(pixelsResponse({ pixelIds: ['1111111111'], managed: true }) as never);
+    const { initPixel, track } = await import('../src/lib/analytics');
+    initPixel();
+    track('PageView', {});
+    await settle();
+    const queue = (win.fbq as unknown as { queue: unknown[][] }).queue;
+    const trackCall = queue.find((c) => c[0] === 'track')!;
+    expect(queue.findIndex((c) => c[0] === 'init')).toBeLessThan(queue.indexOf(trackCall));
+    const eventPost = fetchMock.mock.calls.find((c) => String((c as unknown as [string])[0]).endsWith('/api/analytics/event'));
+    const body = JSON.parse((eventPost as unknown as [string, { body: string }])[1].body);
+    expect((trackCall[3] as { eventID: string }).eventID).toBe(body.eventId);
+  });
+
+  it('is idempotent: a second call does not fetch, re-init or add a second script', async () => {
+    delete win.fbq;
+    fetchMock.mockResolvedValue(pixelsResponse({ pixelIds: ['1111111111'], managed: true }) as never);
+    const { initPixel } = await import('../src/lib/analytics');
+    initPixel();
+    initPixel();
+    await settle();
     const first = win.fbq;
     initPixel();
     expect(win.fbq).toBe(first);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect((document.head.appendChild as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
+    expect(inits()).toEqual(['1111111111']);
   });
 });

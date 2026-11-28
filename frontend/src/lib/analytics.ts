@@ -26,10 +26,31 @@ type ClientEventName = Exclude<MetaEventName, typeof META_EVENTS.PURCHASE>;
 const MAX_CONTENT_IDS = 50;
 const MAX_SEARCH_LENGTH = 200;
 
-let pixelInitialised = false;
+/**
+ * Pixel loading state. While the enabled pixel IDs are being fetched ('loading'), Pixel calls are
+ * held in a small bounded queue and replayed after `init`, so the first PageView is not lost.
+ * 'off' means no pixel is configured: calls are dropped (the CAPI copy still goes to the backend).
+ */
+let pixelState: 'idle' | 'loading' | 'ready' | 'off' = 'idle';
+const pendingPixelCalls: unknown[][] = [];
+const MAX_PENDING_PIXEL_CALLS = 20;
+const PIXEL_LOOKUP_TIMEOUT_MS = 4000;
+const PIXEL_ID_PATTERN = /^[0-9]{5,20}$/;
 
 function getFbq(): FbqFunction | undefined {
   return typeof window === 'undefined' ? undefined : (window as FbqWindow).fbq;
+}
+
+/** Calls the Pixel now, or queues the call while pixel IDs are still loading. */
+function pixelCall(...args: unknown[]): void {
+  const fbq = getFbq();
+  if (typeof fbq === 'function') {
+    fbq(...args);
+    return;
+  }
+  if (pixelState === 'loading' && pendingPixelCalls.length < MAX_PENDING_PIXEL_CALLS) {
+    pendingPixelCalls.push(args);
+  }
 }
 
 /** Pixel parameters come from an allowlist, so a caller cannot leak an extra field. */
@@ -63,10 +84,7 @@ export function track(eventName: ClientEventName, payload: Partial<MetaEventPayl
     const eventId = newEventId();
 
     // Pixel copy (a no-op when the Pixel is not configured or is blocked).
-    const fbq = getFbq();
-    if (typeof fbq === 'function') {
-      fbq('track', eventName, pixelParams(payload), { eventID: eventId });
-    }
+    pixelCall('track', eventName, pixelParams(payload), { eventID: eventId });
 
     // CAPI copy with the same event_id. Fire-and-forget; no value is ever sent.
     void sendToBackend(eventName, eventId, payload);
@@ -86,9 +104,7 @@ export function firePixelPurchase(input: {
   numItems?: number;
 }): void {
   try {
-    const fbq = getFbq();
-    if (typeof fbq !== 'function') return;
-    fbq(
+    pixelCall(
       'track',
       META_EVENTS.PURCHASE,
       {
@@ -141,17 +157,37 @@ async function sendToBackend(
 }
 
 /**
- * Initialise the Meta Pixel (only when NEXT_PUBLIC_META_PIXEL_ID is set). Idempotent:
- * StrictMode, hot reload and remounts never inject a second script or a second `init`.
+ * The Pixel IDs to load. Admin-managed pixels come from the backend (IDs only, never a token).
+ * When the backend reports no managed pixels (`managed: false`) or cannot be reached, the
+ * build-time NEXT_PUBLIC_META_PIXEL_ID is used. When pixels are managed but all are disabled,
+ * nothing loads — matching the server, which then sends to no pixel either.
  */
-export function initPixel(): void {
-  const pixelId = process.env.NEXT_PUBLIC_META_PIXEL_ID;
-  if (!pixelId || typeof window === 'undefined') return;
-  const w = window as FbqWindow;
-  if (pixelInitialised || w.fbq) return;
-  pixelInitialised = true;
+async function resolvePixelIds(): Promise<string[]> {
+  const envId = process.env.NEXT_PUBLIC_META_PIXEL_ID?.trim();
+  const fallback = envId && PIXEL_ID_PATTERN.test(envId) ? [envId] : [];
+  const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, '');
+  if (!apiBase) return fallback;
 
-  // Standard Pixel stub: calls made before the script loads are queued.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PIXEL_LOOKUP_TIMEOUT_MS);
+  try {
+    // The response is HTTP-cached for 60 s by the backend's Cache-Control header.
+    const res = await fetch(`${apiBase}/api/analytics/pixels`, { credentials: 'omit', signal: controller.signal });
+    if (!res.ok) return fallback;
+    const body = (await res.json()) as { data?: { pixelIds?: unknown; managed?: unknown } };
+    if (body?.data?.managed !== true) return fallback;
+    const ids = Array.isArray(body.data.pixelIds) ? body.data.pixelIds : [];
+    return [...new Set(ids.filter((id): id is string => typeof id === 'string' && PIXEL_ID_PATTERN.test(id)))];
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Standard Pixel stub plus one `init` per pixel; `track` then reports to every initialised pixel. */
+function installPixel(pixelIds: string[]): void {
+  const w = window as FbqWindow;
   const stub: FbqFunction = function (...args: unknown[]) {
     if (stub.callMethod) stub.callMethod(...args);
     else (stub.queue as unknown[]).push(args);
@@ -163,10 +199,36 @@ export function initPixel(): void {
   w.fbq = stub;
   w._fbq = stub;
 
-  stub('init', pixelId);
+  for (const id of pixelIds) stub('init', id);
 
   const script = document.createElement('script');
   script.async = true;
   script.src = 'https://connect.facebook.net/en_US/fbevents.js';
   document.head.appendChild(script);
+}
+
+/**
+ * Initialise the Meta Pixel for every enabled pixel. Idempotent: StrictMode, hot reload and
+ * remounts never inject a second script or a second `init`.
+ */
+export function initPixel(): void {
+  if (typeof window === 'undefined') return;
+  if (pixelState !== 'idle' || (window as FbqWindow).fbq) return;
+  pixelState = 'loading';
+
+  void resolvePixelIds().then((ids) => {
+    try {
+      if (ids.length === 0) {
+        pixelState = 'off';
+        pendingPixelCalls.length = 0;
+        return;
+      }
+      installPixel(ids);
+      pixelState = 'ready';
+      const queued = pendingPixelCalls.splice(0);
+      for (const args of queued) pixelCall(...args);
+    } catch {
+      pixelState = 'off';
+    }
+  });
 }
