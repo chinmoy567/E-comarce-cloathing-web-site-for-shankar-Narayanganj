@@ -658,7 +658,7 @@ These are **not** changed from the back-office. Ask your developer:
 - **Email (SMTP) settings** for customer password-reset emails
 - **Meta (Facebook) Pixel** settings for ads tracking
 - **Admin password reset** if you forget it
-- **Automatic jobs** (courier status checks, report refresh, CSV exports) must keep running on the server
+- **Automatic jobs** (courier status checks, report refresh, CSV exports) must keep running on the server (on the hosting account, one scheduled cron job runs them every minute; if CSV exports or courier updates stop arriving, ask your developer to check it)
 
 ---
 
