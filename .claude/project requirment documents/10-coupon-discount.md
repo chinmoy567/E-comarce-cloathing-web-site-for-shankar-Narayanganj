@@ -115,7 +115,7 @@ Valid From: 2026-10-01 00:00
 Valid Until: 2026-10-15 23:59
 ```
 
-Validity is evaluated using **server-side time only** (the Express backend's clock, sourced from the same time authority already used for OTP expiry in Section 2.5). The customer's browser clock is never trusted for validity decisions. A coupon automatically becomes unusable once server time passes `expires_at`, without any manual Admin action required — this is a computed condition evaluated at validation time (Section 8.6), not a background job that flips a stored status.
+Validity is evaluated using **server-side time only** (the Laravel server's clock, sourced from the same time authority already used for OTP expiry in Section 2.5). The customer's browser clock is never trusted for validity decisions. A coupon automatically becomes unusable once server time passes `expires_at`, without any manual Admin action required — this is a computed condition evaluated at validation time (Section 8.6), not a background job that flips a stored status.
 
 ---
 
@@ -353,7 +353,7 @@ sequenceDiagram
     participant Cu as Customer (guest or registered)
     participant FE as Checkout Frontend
     participant BE as Backend
-    participant DB as PostgreSQL
+    participant DB as MySQL
 
     Cu->>FE: Enter coupon code, click Apply
     FE->>BE: POST /api/coupons/validate<br/>(code, cart items/quantities)

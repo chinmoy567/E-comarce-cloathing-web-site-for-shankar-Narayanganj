@@ -42,9 +42,9 @@ flowchart TD
 
 ### 12.4 Configuration
 
-- The destination WhatsApp number is read from a single environment/configuration variable, e.g. `NEXT_PUBLIC_WHATSAPP_NUMBER`, set once and referenced from a shared constant/helper — never hard-coded inline in page or component files.
-- Because the number is used to build a client-side link, it is inherently public in the rendered page (same as it would be on a "Call us" link) — this is expected and acceptable; the requirement is *single source of truth*, not secrecy. It must still live in configuration (`.env` / deployment platform env vars), not be duplicated as a literal string across multiple components.
-- The number is stored in international format without symbols or leading `+` (the format `wa.me` requires), e.g. `8801XXXXXXXXX` — validated once at startup/build (or via a small shared helper) rather than re-validated ad hoc at each usage site.
+- The destination WhatsApp number is read from a single environment/configuration variable, e.g. `WHATSAPP_NUMBER` in `.env`, exposed through `config('site.whatsapp_number')` and referenced from a shared helper — never hard-coded inline in page or component files.
+- Because the number is used to build a client-side link, it is inherently public in the rendered page (same as it would be on a "Call us" link) — this is expected and acceptable; the requirement is *single source of truth*, not secrecy. It must still live in configuration (`.env`, read through `config/site.php`), not be duplicated as a literal string across multiple components.
+- The number is stored in international format without symbols or leading `+` (the format `wa.me` requires), e.g. `8801XXXXXXXXX` — validated once when configuration is loaded (or via a small shared helper) rather than re-validated ad hoc at each usage site.
 - If the environment variable is unset or empty, the **Chat on WhatsApp** button is not rendered (fail closed — no broken link shown to customers), and this condition is logged/flagged in development builds.
 
 ### 12.5 Link Construction
@@ -86,8 +86,8 @@ If a field is unavailable (no SKU on this product, no variant selected because t
 
 ### 12.7 Implementation Notes
 
-- A single shared helper/component (e.g. `buildWhatsAppLink(product, selectedVariant)` or a `<WhatsAppChatButton />` component) is used everywhere this feature appears, rather than duplicating link-construction logic per page — consistent with the "no speculative infrastructure, but no copy-pasted logic either" approach used elsewhere in this spec.
-- No new npm dependency is required — `wa.me` link construction is template-string + `encodeURIComponent`, both native. Do not add a WhatsApp SDK or chat-widget package for this feature.
+- A single shared helper/component (e.g. a PHP `WhatsAppLink::build($product, $selectedVariant)` helper or an `<x-whatsapp-chat-button>` Blade component) is used everywhere this feature appears, rather than duplicating link-construction logic per page — consistent with the "no speculative infrastructure, but no copy-pasted logic either" approach used elsewhere in this spec.
+- No new package dependency (Composer or npm) is required — `wa.me` link construction is string building + `rawurlencode()` in PHP (or `encodeURIComponent` in Alpine.js when the selected variant changes on the page), both native. Do not add a WhatsApp SDK or chat-widget package for this feature.
 - Styling follows the existing design system and mobile-first layout rules (Section 1.1); the button sits naturally alongside Buy Now / Add to Wishlist rather than as a floating chat widget, since this spec only covers the product-page contact button, not a site-wide chat widget.
 
 ### 12.8 Security & Privacy

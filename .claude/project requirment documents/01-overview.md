@@ -37,13 +37,13 @@ tags, `og:url`, `sitemap.xml`, `robots.txt`, absolute links in email, and the
 
 The identity is defined once in code and read from there, never re-typed per surface:
 
-- Frontend — `frontend/src/lib/site.ts` (`SITE_NAME`, `SITE_DOMAIN`, `SITE_URL`,
-  `absoluteUrl()`, `pageTitle()`). The canonical origin is overridable via
-  `NEXT_PUBLIC_SITE_URL` so preview/staging deployments canonicalize to themselves
-  rather than to production.
-- Backend — `backend/src/config/constants.ts` (`SITE_NAME`, `SITE_DOMAIN`,
-  `EMAIL_FROM_NAME`, `EMAIL_FROM_ADDRESS`) and the `PUBLIC_SITE_URL` environment
-  variable.
+- `config/site.php` in the Laravel application (`name`, `domain`, `url`,
+  `email_from_name`, `email_from_address`), read with `config('site.*')` from PHP and
+  Blade. Small helpers (`site_url()` / `absolute_url()`, `page_title()`) wrap it for views.
+- The canonical origin comes from `APP_URL` in `.env` (production:
+  `https://frabrilike.com`), so a staging copy canonicalizes to itself rather than to
+  production. Mail sender name/address come from the same config (`MAIL_FROM_NAME`,
+  `MAIL_FROM_ADDRESS`).
 
 ---
 
@@ -53,32 +53,34 @@ The following stack is fixed for this project. Implementation must follow it; do
 
 **Frontend**
 
-- Next.js
-- React
-- TypeScript (not JavaScript)
+- Laravel Blade templates, rendered on the server
 - Tailwind CSS
+- Alpine.js for small interactive pieces
+- Vite runs only on the developer's machine to build CSS/JS; the compiled assets are deployed. No Node.js runs on the server.
 
 **Backend**
 
-- Node.js
-- Express.js
-- TypeScript (not JavaScript)
-- REST API
+- PHP 8.3
+- Laravel 12
+- Web routes for pages and forms, plus JSON endpoints where a page or an outside service (courier webhooks) needs them
 
 **Database**
 
-- PostgreSQL (not MongoDB)
-- Supabase as the PostgreSQL database platform
-- All application access to the database goes through the Node.js/Express backend using the Supabase service-role key; the browser/Next.js client never talks to Supabase directly with an end-user-scoped key. Authorization (customer vs. admin/manager RBAC, per Section 5) is enforced in the Express layer per Section 5.15's authorization flow. Supabase Row Level Security is not relied upon as the authorization mechanism under this access pattern.
+- MySQL 8 (MariaDB 10.6+ compatible), InnoDB, `utf8mb4` (not MongoDB)
+- All database access goes through the Laravel application, using one database user whose credentials live only in the server's `.env`. The browser never talks to the database. Authorization (customer vs. admin/manager RBAC, per Section 5) is enforced in Laravel middleware, policies and gates per Section 5.15's authorization flow.
 
 **Storage**
 
-- Supabase Storage for product images and other uploaded files (e.g. bKash payment screenshots)
+- The Laravel filesystem on the same server: a private disk for bKash payment screenshots and other sensitive uploads (served only through an authorized route), and the public disk for product and homepage images
 
-**SEO** (via Next.js)
+**Hosting**
 
-- Server-side rendering / static generation where appropriate
-- Metadata API
+- One shared cPanel hosting plan in Bangladesh serves the site, the application and the database. It provides PHP, MySQL, SSH and cron, but no long-running processes, Redis or process supervisor. Queued and scheduled work runs from cron (`php artisan schedule:run`, database queue driver).
+
+**SEO** (via Laravel + Blade)
+
+- Server-side rendering of every public page
+- Per-page `<title>`, meta description and other head tags set from the controller/view
 - Dynamic product and category metadata
 - Sitemap and robots.txt
 - Canonical URLs
@@ -97,16 +99,16 @@ The architecture must stay simple, scalable, and suitable for a production cloth
 
 ```mermaid
 flowchart TB
-    subgraph Clients
-        Storefront["Customer Storefront<br/>(Next.js / React / TS)"]
-        BackOffice["Admin / Manager Back-office<br/>(Next.js / React / TS)"]
+    subgraph Clients["Browser"]
+        Storefront["Customer Storefront<br/>(Blade HTML + Tailwind + Alpine.js)"]
+        BackOffice["Admin / Manager Back-office<br/>(Blade HTML + Tailwind + Alpine.js)"]
     end
 
-    API["Node.js / Express REST API<br/>(TypeScript)<br/>RBAC + business logic"]
-
-    subgraph Data["Supabase"]
-        DB[("PostgreSQL")]
-        Storage["Supabase Storage<br/>(product images, bKash screenshots)"]
+    subgraph Host["Shared cPanel host"]
+        API["Laravel 12 (PHP 8.3)<br/>RBAC + business logic<br/>renders Blade pages"]
+        DB[("MySQL 8")]
+        Storage["Laravel filesystem<br/>(public: product images<br/>private: bKash screenshots)"]
+        Cron["cron → schedule:run<br/>(database queue)"]
     end
 
     subgraph External["External Integrations"]
@@ -115,9 +117,10 @@ flowchart TB
         Meta["Meta Conversions API"]
     end
 
-    Storefront -->|"REST calls"| API
-    BackOffice -->|"REST calls"| API
-    API -->|"service-role key"| DB
+    Storefront -->|"HTTPS pages, forms"| API
+    BackOffice -->|"HTTPS pages, forms"| API
+    Cron --> API
+    API -->|"DB credentials in .env"| DB
     API --> Storage
     API --> Pathao
     API --> Steadfast

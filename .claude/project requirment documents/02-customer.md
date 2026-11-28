@@ -128,7 +128,7 @@ Customers must log in using:
 - Mobile phone number
 - Password
 
-After successful authentication, the system must create a secure authenticated customer session using an httpOnly, signed session token (JWT or equivalent) with a defined expiry and refresh mechanism. Customer sessions and admin/manager sessions (section 5) must use separate token scopes so a customer session can never be used to access back-office endpoints, and vice versa.
+After successful authentication, the system must create a secure authenticated customer session: a server-side Laravel session referenced by an httpOnly, secure, encrypted session cookie, with a defined expiry (idle and absolute lifetime) and renewal on activity. Customer sessions and admin/manager sessions (section 5) must use separate authentication guards (e.g. `customer` and `admin`) so a customer session can never be used to access back-office endpoints, and vice versa.
 
 Login attempts must be rate-limited per account and per source IP to prevent brute-force credential guessing, using the same limiting approach specified for OTP requests in section 2.5.
 
@@ -355,10 +355,10 @@ A guest who has placed one or more orders may optionally create a full registere
 
 This section records implementation decisions made while building "Browse products by category," "Search and filter products," and "View detailed product information" (introductory list above) that were not spelled out elsewhere in this document, so the actual contract is documented rather than left implicit in code.
 
-- **`GET /api/products`** — public, unauthenticated, paginated list of `status = 'ACTIVE'` products only. Supports `categoryId` and `search` (name substring) filters.
-- **`GET /api/products/:slug`** — public product detail, looked up by slug (not id), returning category, images, active variants with their attribute values (size/colour/etc.), and computed `outOfStock`/`minPrice`/`maxPrice`. Returns 404 for INACTIVE or nonexistent products — an inactive product is never reachable through this endpoint.
-- **`GET /api/categories`** — public, unauthenticated list of `status = 'ACTIVE'` categories. Not explicitly requested anywhere above; added because a category filter/sidebar needs a list of categories to filter by, and no other public endpoint exposed one.
-- **Product detail URL is `/product/[slug]`** (singular, slug-based), not `/products/[id]`. This matches the link already produced by the shared `ProductCard` component and keeps URLs SEO-friendly and stable (per the `seo` skill) rather than exposing internal ids.
-- Response field names (`PublicProductListItem`, `PublicProductDetailResponse`, etc.) are defined in `backend/src/services/publicProducts.service.ts` and mirrored in `frontend/src/lib/publicTypes.ts` — treat those two files as the source of truth for the exact JSON shape; this document does not repeat it field-by-field.
+- **Product list** (the server-rendered `/products` page; a `GET /api/products` JSON variant only where a page needs it) — public, unauthenticated, paginated list of `status = 'ACTIVE'` products only. Supports `categoryId` and `search` (name substring) filters.
+- **Product detail** (the server-rendered `/product/{slug}` page) — public product detail, looked up by slug (not id), returning category, images, active variants with their attribute values (size/colour/etc.), and computed `outOfStock`/`minPrice`/`maxPrice`. Returns 404 for INACTIVE or nonexistent products — an inactive product is never reachable through this page.
+- **Category list** (rendered into the category filter/sidebar and navigation; `GET /api/categories` JSON only where needed) — public, unauthenticated list of `status = 'ACTIVE'` categories. Not explicitly requested anywhere above; added because a category filter/sidebar needs a list of categories to filter by, and nothing else public exposed one.
+- **Product detail URL is `/product/{slug}`** (singular, slug-based), not `/products/{id}`. This matches the link produced by the shared product-card Blade component (`<x-product-card>`) and keeps URLs SEO-friendly and stable (per the `seo` skill) rather than exposing internal ids.
+- The exact fields passed to these pages (list item, product detail with category, images, variants and computed `outOfStock`/`minPrice`/`maxPrice`) are defined by the Laravel service that builds them (`app/Services/Catalogue/PublicProductService.php`) — treat that class as the source of truth for the exact shape; this document does not repeat it field-by-field.
 
 ---

@@ -276,7 +276,7 @@ Every protected administrative API endpoint must perform a backend authorization
 The authorization flow is:
 
 ```text
-React Admin Panel
+Admin Panel (Blade page / form)
         ↓
 Authentication Check
         ↓
@@ -293,7 +293,7 @@ Allow / Deny Action
 
 ```mermaid
 flowchart TD
-    A[React Admin Panel sends request] --> B[Authentication Check<br/>valid admin/manager session token]
+    A[Admin Panel sends request] --> B[Authentication Check<br/>valid admin/manager session]
     B -->|Invalid/expired| Z1[Deny: 401 Unauthorized]
     B -->|Valid| C[Role Check<br/>Admin or Manager]
     C --> D[Permission Check<br/>against Section 5.18 matrix]

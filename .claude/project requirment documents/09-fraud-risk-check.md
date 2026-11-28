@@ -25,7 +25,7 @@ Backend calls the configured courier fraud-check API
       ↓
 Receive customer delivery history / risk information
       ↓
-Store the result in PostgreSQL
+Store the result in MySQL
       ↓
 Display risk information in the Admin/Manager order interface
       ↓
@@ -43,7 +43,7 @@ flowchart TD
     C --> D[Backend reads customer's phone number]
     D --> E[Backend calls courier fraud-check API]
     E --> F[Receive delivery history / risk info]
-    F --> G[(Store result in PostgreSQL)]
+    F --> G[(Store result in MySQL)]
     G --> H[Display risk info in Admin/Manager UI]
     H --> I{Admin/Manager<br/>reviews & decides}
     I -->|Approved| J[Select Courier]
@@ -59,12 +59,12 @@ The "Check Customer Risk" action is only enabled when the order's `orderStatus` 
 
 ### 7.3 Backend Architecture
 
-The courier fraud-check API is called **only from the Express.js backend**, never directly from the Next.js frontend, consistent with the existing courier integration architecture (Section 4.8):
+The courier fraud-check API is called **only from the Laravel application on the server**, never directly from the browser, consistent with the existing courier integration architecture (Section 4.8):
 
 ```text
-Next.js Admin Panel
+Admin Panel (Blade)
         ↓
-Express.js API
+Laravel controller
         ↓
 Customer Risk Service
         ↓
@@ -75,7 +75,7 @@ BD Courier Fraud-Check API
 
 ```mermaid
 flowchart TD
-    A[Next.js Admin Panel] --> B[Express.js API]
+    A[Admin Panel - Blade] --> B[Laravel controller]
     B --> C[Customer Risk Service]
     C --> D[BD Courier Fraud-Check API]
 ```
@@ -83,12 +83,12 @@ flowchart TD
 A dedicated service module handles this integration, kept separate from the existing courier shipment service (Section 4.9):
 
 ```text
-backend/
-  services/
-    courier/
-      bdCourierService        (existing shipment integration, if applicable)
-    fraud/
-      customerRiskService     (new: fraud/risk-check integration)
+app/
+  Services/
+    Courier/
+      ...                     (existing shipment integration, if applicable)
+    Fraud/
+      CustomerRiskService.php (fraud/risk-check integration)
 ```
 
 If an equivalent services directory structure already exists in the codebase at implementation time, this integration must follow it rather than introduce a parallel structure.
@@ -98,7 +98,7 @@ The exact API endpoint, authentication method (e.g. API key header, bearer token
 ### 7.4 Credentials and Configuration
 
 - Credentials for the fraud-check provider are stored in environment variables, never hard-coded in source — for example `BD_COURIER_API_KEY` and `BD_COURIER_BASE_URL`, or whatever variable names and authentication scheme the current API documentation actually requires.
-- The API key/token must never be exposed to the browser or the Next.js client bundle, consistent with the credential-handling rule already defined for courier and payment integrations (Sections 4.8, 5.5, 6.7).
+- The API key/token must never be exposed to the browser, Blade output or the compiled JavaScript assets, consistent with the credential-handling rule already defined for courier and payment integrations (Sections 4.8, 5.5, 6.7).
 
 ### 7.5 Customer Risk Information
 
@@ -116,7 +116,7 @@ The exact fields displayed depend on what the actual API response provides — t
 
 ### 7.6 Caching and Storage
 
-The external API is not called every time an order page is opened. The latest risk-check result is stored in PostgreSQL and reused; the Admin/Manager can manually trigger a fresh check when needed, subject to the same per-account/per-source rate-limiting approach already defined for OTP requests (Section 2.5), applied here to limit how often a fresh check can be triggered for the same customer.
+The external API is not called every time an order page is opened. The latest risk-check result is stored in MySQL and reused; the Admin/Manager can manually trigger a fresh check when needed, subject to the same per-account/per-source rate-limiting approach already defined for OTP requests (Section 2.5), applied here to limit how often a fresh check can be triggered for the same customer.
 
 **Cache scope:** the cache key is `customer_id` (i.e. the customer's phone number), not `order_id`. When an order page is opened, the system looks up the most recent `customer_risk_checks` row for that customer across all of their orders and displays it if present, rather than requiring a fresh check per order. `order_id` on each row records which order's review triggered that particular check (provenance), and a new row is only inserted when the Admin/Manager explicitly triggers a fresh check — it is not a per-order cache partition.
 
@@ -140,7 +140,7 @@ checked_at
 checked_by
 ```
 
-`raw_result` stores the provider's raw response for audit purposes but is not returned to the frontend verbatim if it contains data beyond what Section 7.5 defines as displayable (see 7.8). Only the fields needed for display and decision-making are required; do not store unrelated sensitive information. Column names use `snake_case`, consistent with the PostgreSQL/Supabase stack (Section 1.1); if other tables in the schema at implementation time follow a different documented convention, this table must follow that instead.
+`raw_result` stores the provider's raw response for audit purposes but is not returned to the frontend verbatim if it contains data beyond what Section 7.5 defines as displayable (see 7.8). Only the fields needed for display and decision-making are required; do not store unrelated sensitive information. Column names use `snake_case`, consistent with the MySQL / Laravel conventions (Section 1.1); if other tables in the schema at implementation time follow a different documented convention, this table must follow that instead.
 
 ### 7.7 Admin/Manager UI
 

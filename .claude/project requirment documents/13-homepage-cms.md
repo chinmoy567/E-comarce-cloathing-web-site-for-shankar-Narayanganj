@@ -27,27 +27,27 @@ Two new entities extend the existing catalogue/CMS model: **Homepage Section** a
 erDiagram
     HOMEPAGE_SECTION ||--o| CAMPAIGN : "optionally belongs to"
     HOMEPAGE_SECTION {
-        uuid id
+        char36 id
         string section_type
         string title
         string subtitle
         int display_order
         string status
-        jsonb content_config
+        json content_config
         timestamp starts_at
         timestamp ends_at
-        uuid created_by
-        uuid updated_by
+        char36 created_by
+        char36 updated_by
     }
     CAMPAIGN {
-        uuid id
+        char36 id
         string name
         string slug
         string description
         timestamp starts_at
         timestamp ends_at
         string status
-        jsonb visual_theme
+        json visual_theme
     }
     HOMEPAGE_SECTION }o--o{ PRODUCT : "manual selection (join table)"
     HOMEPAGE_SECTION }o--o{ CATEGORY : "category reference"
@@ -78,7 +78,7 @@ Existing entities reused unchanged:
 | `PROMO_BANNER` | Single promotional image/strip (e.g. "Special Offers") | Optional link to a category, collection, or coupon code |
 | `CUSTOM_CONTENT` | Free-form rich content block (e.g. "Why Shop With Us") | None |
 
-`content_config` (`jsonb`) holds type-specific fields (e.g. `HERO`'s desktop/mobile image URLs, `PRODUCT_CAROUSEL`'s product-selection rule). Its shape is validated server-side against the schema for that `section_type` on create/update — an invalid shape for the given type is rejected, not silently stored.
+`content_config` (MySQL `json`) holds type-specific fields (e.g. `HERO`'s desktop/mobile image URLs, `PRODUCT_CAROUSEL`'s product-selection rule). Its shape is validated server-side against the schema for that `section_type` on create/update — an invalid shape for the given type is rejected, not silently stored.
 
 ---
 
@@ -222,7 +222,7 @@ This distinguishes Draft / Published / Scheduled / Expired / Disabled per the pr
 
 ### 13.11 Image Handling
 
-Every section/campaign field that accepts imagery (`desktop_image_url`, `mobile_image_url`, `hero_content` images) is uploaded through the existing Supabase Storage mechanism used for product images (Section 1.1) — no second storage integration. Desktop and mobile images are configured independently so the Admin can supply differently cropped assets per breakpoint; if only one is supplied, the frontend falls back to it for both, rather than failing to render.
+Every section/campaign field that accepts imagery (`desktop_image_url`, `mobile_image_url`, `hero_content` images) is uploaded through the existing Laravel filesystem (public disk) mechanism used for product images (Section 1.1) — no second storage integration. Desktop and mobile images are configured independently so the Admin can supply differently cropped assets per breakpoint; if only one is supplied, the frontend falls back to it for both, rather than failing to render.
 
 ---
 
@@ -277,11 +277,11 @@ A Manager without the `Assigned` CMS Management permission cannot access the Hom
 
 ### 13.15 SEO and Performance
 
-The homepage continues to follow the project's existing Next.js SEO and performance rules (Section 1.1) unchanged by CMS-driven rendering:
+The homepage continues to follow the project's existing Laravel/Blade SEO and performance rules (Section 1.1) unchanged by CMS-driven rendering:
 
-- Homepage metadata (title, description, Open Graph, canonical URL) is generated via the Metadata API; campaign-tagged homepages may override title/description from the active campaign's `hero_content` where configured, falling back to the store's default metadata otherwise.
-- The homepage is rendered server-side/statically with revalidation, not purely client-side, so search engines see fully rendered section content.
-- The homepage API response is a single request returning all active sections with their resolved product/category data (server-side joins), not N sequential client-side requests per section — consistent with Section 1.1's "avoid unnecessary sequential API requests" rule. Product images use Next.js Image optimization and lazy loading below the fold, consistent with existing performance rules.
+- Homepage metadata (title, description, Open Graph, canonical URL) is set in the homepage Blade view's head section from the controller; campaign-tagged homepages may override title/description from the active campaign's `hero_content` where configured, falling back to the store's default metadata otherwise.
+- The homepage is rendered server-side by Blade (optionally with a short-lived cache of the resolved section data), not purely client-side, so search engines see fully rendered section content.
+- The homepage controller loads all active sections with their resolved product/category data in one pass (eager-loaded queries / server-side joins), not N sequential client-side requests per section — consistent with Section 1.1's "avoid unnecessary sequential API requests" rule. Product images use pre-generated responsive sizes (`srcset`, `width`/`height` set) and `loading="lazy"` below the fold, consistent with existing performance rules.
 
 ---
 

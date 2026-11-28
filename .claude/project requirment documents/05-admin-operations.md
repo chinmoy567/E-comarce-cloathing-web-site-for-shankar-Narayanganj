@@ -382,7 +382,7 @@ Store Shipment Information
 Shipment Status: Created
 ```
 
-Courier API credentials and sensitive authentication information must remain on the backend and must never be exposed to the React frontend.
+Courier API credentials and sensitive authentication information must remain on the server and must never be exposed to Blade output or browser JavaScript.
 
 ---
 

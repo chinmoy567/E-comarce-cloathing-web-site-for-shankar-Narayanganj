@@ -8,8 +8,8 @@
 
 The platform will track customer behaviour and conversions for Meta (Facebook/Instagram) advertising using both:
 
-- **Meta Pixel** — client-side, running in the Next.js frontend.
-- **Meta Conversions API (CAPI)** — server-side, running in the Express.js backend.
+- **Meta Pixel** — client-side, the Pixel script loaded by the Blade layout in the customer's browser.
+- **Meta Conversions API (CAPI)** — server-side, sent by the Laravel application.
 
 Both channels send the same set of events so that ad performance data is not lost to browser tracking prevention, while the backend copy also carries authoritative order data that only the server can guarantee (e.g. a Purchase that has actually reached `CONFIRMED`).
 
@@ -19,7 +19,7 @@ Both channels send the same set of events so that ad performance data is not los
 sequenceDiagram
     participant C as Customer Browser
     participant P as Meta Pixel (client-side)
-    participant B as Express Backend
+    participant B as Laravel Backend
     participant CAPI as Meta Conversions API
     participant M as Meta
 
@@ -99,7 +99,7 @@ The following must never appear in any Pixel or CAPI payload:
 ### 6.7 Credentials and Configuration
 
 - The Meta Pixel ID and the CAPI access token must be stored in environment variables, never hard-coded in source.
-- The Pixel ID is not secret and may be exposed to the frontend (it is required for the client-side Pixel script), but the **CAPI access token must never be exposed to the frontend** — CAPI calls are made only from the Express backend.
+- The Pixel ID is not secret and may be exposed to the frontend (it is required for the client-side Pixel script), but the **CAPI access token must never be exposed to the frontend** — CAPI calls are made only from the Laravel application on the server.
 
 ### 6.8 Failure Handling
 

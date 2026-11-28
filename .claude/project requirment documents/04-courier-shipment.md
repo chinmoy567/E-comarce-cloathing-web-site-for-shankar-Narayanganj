@@ -269,7 +269,7 @@ The customer will be able to see the latest available shipment status and tracki
 
 ### 4.8 Courier Integration Architecture
 
-The courier integration will be handled through the **Node.js / Express backend** rather than directly from the React frontend.
+The courier integration will be handled by the **Laravel application on the server** rather than directly from the browser.
 
 The architecture will be:
 
@@ -291,13 +291,13 @@ The architecture will be:
                     Customer
 ```
 
-Courier API credentials and sensitive authentication information will remain on the backend and will not be exposed to the customer or React frontend.
+Courier API credentials and sensitive authentication information will remain on the server (in `.env`) and will not be exposed to the customer, Blade output or browser JavaScript.
 
 **Diagram:** Courier integration architecture — backend-mediated, credentials never reach the frontend.
 
 ```mermaid
 flowchart TD
-    Admin[Admin Panel] --> Backend[Node.js / Express Backend]
+    Admin[Admin Panel] --> Backend[Laravel Application]
     Backend --> CourierService[Courier Service Layer]
     CourierService --> PathaoAPI[Pathao API]
     CourierService --> SteadfastAPI[Steadfast API]
@@ -843,7 +843,7 @@ The Track Order entry point is part of the main storefront navigation, consisten
 - Mobile navigation/menu
 - Footer, where appropriate
 
-The exact route (e.g. `/track-order`) should follow the existing Next.js routing convention already used elsewhere in the storefront rather than a value hard-coded independently of it.
+The exact route (e.g. `/track-order`) should follow the existing Laravel route naming convention (`routes/web.php`, named routes) already used elsewhere in the storefront rather than a value hard-coded independently of it.
 
 ---
 
