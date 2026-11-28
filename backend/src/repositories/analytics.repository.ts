@@ -5,6 +5,8 @@ export interface MetaEventLogRow {
   event_id: string;
   event_name: string;
   order_id?: string | null;
+  /** The Meta pixel the send went to; null when no destination was configured. */
+  pixel_id?: string | null;
   channel: 'CAPI';
   status: 'SENT' | 'FAILED' | 'SKIPPED';
   http_status?: number | null;
@@ -32,9 +34,10 @@ export async function createMetaEventLog(
       status,
       http_status,
       error_message,
-      value_amount
+      value_amount,
+      pixel_id
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     ON CONFLICT DO NOTHING
     RETURNING id
     `,
@@ -47,6 +50,7 @@ export async function createMetaEventLog(
       event.http_status ?? null,
       event.error_message ?? null,
       event.value_amount ?? null,
+      event.pixel_id ?? null,
     ]
   );
 
@@ -62,16 +66,18 @@ export async function createMetaEventLog(
  */
 export async function claimPurchaseLog(
   db: pg.PoolClient,
-  input: { event_id: string; order_id: string; value_amount: number | null }
+  input: { event_id: string; order_id: string; value_amount: number | null; pixel_id: string | null }
 ): Promise<string | null> {
+  // One slot per (order, pixel): migration 0028's unique index. A null pixel_id is the
+  // "no destination configured" slot.
   const result = await db.query<{ id: string }>(
     `
-    INSERT INTO meta_event_log (event_id, event_name, order_id, channel, status, error_message, value_amount)
-    VALUES ($1, 'Purchase', $2, 'CAPI', 'FAILED', 'in-flight', $3)
+    INSERT INTO meta_event_log (event_id, event_name, order_id, channel, status, error_message, value_amount, pixel_id)
+    VALUES ($1, 'Purchase', $2, 'CAPI', 'FAILED', 'in-flight', $3, $4)
     ON CONFLICT DO NOTHING
     RETURNING id
     `,
-    [input.event_id, input.order_id, input.value_amount]
+    [input.event_id, input.order_id, input.value_amount, input.pixel_id]
   );
   return result.rows[0]?.id ?? null;
 }

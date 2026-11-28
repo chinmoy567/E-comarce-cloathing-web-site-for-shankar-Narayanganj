@@ -2,7 +2,6 @@ import { CURRENCY, META_EVENTS, type MetaEventPayload } from '@shared/analytics'
 import { getEnv } from '../../config/env.js';
 import { logger } from '../../lib/logger.js';
 import { withTransaction } from '../../lib/transaction.js';
-import { claimPurchaseLog } from '../../repositories/analytics.repository.js';
 import * as orderItemsRepository from '../../repositories/orderItems.repository.js';
 import * as ordersRepository from '../../repositories/orders.repository.js';
 import { sendMetaCapiEvent } from './metaCapi.js';
@@ -65,18 +64,9 @@ export function emitPurchaseForOrder(orderId: string): void {
         currency: CURRENCY,
       };
 
-      // Claim the exactly-once slot BEFORE sending (§6.3): a second emission
-      // loses the unique-index race and makes no outbound call.
-      const logId = await withTransaction((client) =>
-        claimPurchaseLog(client, {
-          event_id: payload.event_id,
-          order_id: order.id,
-          value_amount: order.total_amount,
-        }),
-      );
-      if (!logId) return;
-
-      await sendMetaCapiEvent(payload, user, { orderId: order.id, logId, valueAmount: order.total_amount });
+      // exactlyOnce: the sender claims the (order, pixel) slot BEFORE each send (§6.3), so a
+      // second emission loses the unique-index race and makes no outbound call.
+      await sendMetaCapiEvent(payload, user, { orderId: order.id, valueAmount: order.total_amount, exactlyOnce: true });
     } catch (err) {
       logger.error(
         { orderId, error: err instanceof Error ? err.message : String(err) },

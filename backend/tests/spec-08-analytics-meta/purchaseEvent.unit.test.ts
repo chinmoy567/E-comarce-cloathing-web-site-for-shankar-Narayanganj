@@ -14,14 +14,12 @@ const sendMetaCapiEvent = vi.fn(async () => undefined);
 const getOrderById = vi.fn();
 const listByOrderId = vi.fn();
 const query = vi.fn();
-const claimPurchaseLog = vi.fn();
 
 vi.mock('../../src/services/analytics/metaCapi.js', () => ({ sendMetaCapiEvent }));
 vi.mock('../../src/lib/transaction.js', () => ({
   withTransaction: async (fn: (c: unknown) => unknown) => fn({ query }),
 }));
 vi.mock('../../src/repositories/orders.repository.js', () => ({ getOrderById }));
-vi.mock('../../src/repositories/analytics.repository.js', () => ({ claimPurchaseLog }));
 vi.mock('../../src/repositories/orderItems.repository.js', () => ({ listByOrderId }));
 
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -31,7 +29,6 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 beforeEach(() => {
   vi.clearAllMocks();
-  claimPurchaseLog.mockResolvedValue('log-1');
   getOrderById.mockResolvedValue({
     id: 'order-1',
     order_number: 'FB-1001',
@@ -58,7 +55,7 @@ describe('emitPurchaseForOrder', () => {
     const [payload, , ctx] = sendMetaCapiEvent.mock.calls[0] as unknown as [
       Record<string, unknown>,
       Record<string, unknown>,
-      { orderId: string; logId: string; valueAmount: number },
+      { orderId: string; exactlyOnce: boolean; valueAmount: number },
     ];
     expect(payload.event_name).toBe('Purchase');
     expect(payload.event_id).toBe('purchase:FB-1001');
@@ -67,16 +64,9 @@ describe('emitPurchaseForOrder', () => {
     expect(payload.num_items).toBe(2);
     expect(payload.content_ids).toEqual(['v1']);
     expect(ctx.orderId).toBe('order-1');
-    expect(ctx.logId).toBe('log-1');
+    // The per-pixel exactly-once claim is the sender's job (metaCapi.fanout.unit.test.ts).
+    expect(ctx.exactlyOnce).toBe(true);
     expect(ctx.valueAmount).toBe(850);
-  });
-
-  it('makes no outbound send when the Purchase slot is already claimed (exactly once, §6.3)', async () => {
-    claimPurchaseLog.mockResolvedValueOnce(null);
-    const { emitPurchaseForOrder } = await import('../../src/services/analytics/purchaseEvent.js');
-    emitPurchaseForOrder('order-1');
-    await settle();
-    expect(sendMetaCapiEvent).not.toHaveBeenCalled();
   });
 
   it('hashes customer identifiers and never leaks the bKash Transaction ID (§6.5, §6.6)', async () => {

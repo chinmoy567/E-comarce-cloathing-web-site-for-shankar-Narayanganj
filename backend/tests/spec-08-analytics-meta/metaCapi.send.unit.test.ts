@@ -14,10 +14,13 @@ const updateMetaEventLogOutcome = vi.fn(async () => undefined);
 
 vi.mock('../../src/lib/safeFetch.js', () => ({ safeFetch }));
 vi.mock('../../src/lib/transaction.js', () => ({ withTransaction: async (fn: (c: unknown) => unknown) => fn({}) }));
-vi.mock('../../src/repositories/analytics.repository.js', () => ({ createMetaEventLog, updateMetaEventLogOutcome }));
+vi.mock('../../src/repositories/analytics.repository.js', () => ({ createMetaEventLog, updateMetaEventLogOutcome, claimPurchaseLog: vi.fn() }));
+// No admin-saved pixels: the env values are the single destination (fallback path).
+vi.mock('../../src/repositories/metaPixels.repository.js', () => ({ countAll: vi.fn(async () => 0), listEnabledForSend: vi.fn(async () => []) }));
 
 const { sendMetaCapiEvent, DEFAULT_GRAPH_API_VERSION } = await import('../../src/services/analytics/metaCapi.js');
 const { resetEnvCache } = await import('../../src/config/env.js');
+const { invalidateMetaPixelCache } = await import('../../src/services/analytics/metaPixelTargets.js');
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';
 const payload = {
@@ -37,6 +40,7 @@ function configure(extra: Record<string, string | undefined> = {}) {
   delete process.env.META_TEST_EVENT_CODE;
   Object.assign(process.env, extra);
   resetEnvCache();
+  invalidateMetaPixelCache();
 }
 
 beforeEach(() => {
@@ -61,7 +65,7 @@ describe('sendMetaCapiEvent', () => {
     expect(body.data).toHaveLength(1);
     expect(body.data[0]).toMatchObject({ event_name: 'AddToCart', action_source: 'website', event_id: EVENT_ID });
     expect(body.data[0].custom_data.currency).toBe('BDT');
-    expect(createMetaEventLog).toHaveBeenCalledWith({}, expect.objectContaining({ status: 'SENT', http_status: 200 }));
+    expect(createMetaEventLog).toHaveBeenCalledWith({}, expect.objectContaining({ status: 'SENT', http_status: 200, pixel_id: '123456789' }));
   });
 
   it('honours META_GRAPH_API_VERSION', async () => {
@@ -109,6 +113,7 @@ describe('sendMetaCapiEvent', () => {
     delete process.env.META_PIXEL_ID;
     delete process.env.META_CAPI_ACCESS_TOKEN;
     resetEnvCache();
+    invalidateMetaPixelCache();
     await sendMetaCapiEvent(payload, {}, {});
     expect(safeFetch).not.toHaveBeenCalled();
     expect(createMetaEventLog).toHaveBeenCalledWith({}, expect.objectContaining({ status: 'SKIPPED' }));
