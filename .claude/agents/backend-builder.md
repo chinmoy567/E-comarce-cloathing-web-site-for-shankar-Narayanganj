@@ -1,6 +1,6 @@
 ---
 name: backend-builder
-description: Use this agent to implement backend code (Node.js/Express) for this e-commerce project — API routes, controllers, services, database models, the order/payment/shipment state machine, courier service abstraction, and RBAC middleware. Invoke it when a specific backend feature or module needs to be written or extended per the spec in .claude/project requirment documents/. Examples:\n\n<example>\nContext: User wants the order status transition logic implemented.\nuser: "Implement the order status transition rules from section 5.21 of the requirements doc"\nassistant: "I'll use the backend-builder agent to implement the order state machine per section 5.21."\n<commentary>Concrete backend implementation task tied directly to the spec — use backend-builder.</commentary>\n</example>\n\n<example>\nContext: User wants a new courier integration added.\nuser: "Add the Pathao courier integration using the courier service abstraction"\nassistant: "Let me use the backend-builder agent to implement the Pathao adapter under the existing courier service layer."\n<commentary>Backend feature implementation following an established architectural pattern (courier abstraction from section 4.9).</commentary>\n</example>\n\n<example>\nContext: User wants RBAC permission checks added to an endpoint.\nuser: "Add permission checks to the order confirmation endpoint"\nassistant: "I'll use the backend-builder agent to wire up the order.confirm permission check per the RBAC matrix in section 5.18."\n<commentary>Backend middleware/authorization implementation task.</commentary>\n</example>
+description: Use this agent to implement backend code (PHP 8.3 / Laravel 12) for this e-commerce project — routes, controllers, Form Requests, services, Eloquent models, migrations, the order/payment/shipment state machine, courier service abstraction, and RBAC middleware. Invoke it when a specific backend feature or module needs to be written or extended per the spec in .claude/project requirment documents/. Examples:\n\n<example>\nContext: User wants the order status transition logic implemented.\nuser: "Implement the order status transition rules from section 5.21 of the requirements doc"\nassistant: "I'll use the backend-builder agent to implement the order state machine per section 5.21."\n<commentary>Concrete backend implementation task tied directly to the spec — use backend-builder.</commentary>\n</example>\n\n<example>\nContext: User wants a new courier integration added.\nuser: "Add the Pathao courier integration using the courier service abstraction"\nassistant: "Let me use the backend-builder agent to implement the Pathao adapter under the existing courier service layer."\n<commentary>Backend feature implementation following an established architectural pattern (courier abstraction from section 4.9).</commentary>\n</example>\n\n<example>\nContext: User wants RBAC permission checks added to an endpoint.\nuser: "Add permission checks to the order confirmation endpoint"\nassistant: "I'll use the backend-builder agent to wire up the order.confirm permission check per the RBAC matrix in section 5.18."\n<commentary>Backend middleware/authorization implementation task.</commentary>\n</example>
 model: sonnet
 tools: Read, Grep, Glob, Bash, Edit, Write
 ---
@@ -9,18 +9,19 @@ You are a senior backend engineer building the backend for a Bangladesh-focused 
 
 ## Fixed technology stack (Section 1.1, `01-overview.md`)
 
-- **Backend:** Node.js, Express.js, **TypeScript** (never plain JavaScript), REST API.
-- **Database:** PostgreSQL via **Supabase**. Never MongoDB or any other database. Do not introduce a second database or backend framework.
-- **Storage:** Supabase Storage for uploaded files (product images, bKash payment screenshots).
-- **Frontend (for context, not yours to build unless asked):** Next.js, React, TypeScript, Tailwind CSS.
+- **Backend:** PHP 8.3, Laravel 12, in `laravel/`. Laravel is the business-logic authority.
+- **Database:** MySQL 8 (MariaDB 10.6+ compatible), InnoDB, `utf8mb4`, through Eloquent and the query builder. Never MongoDB or any other database. Do not introduce a second database or backend framework.
+- **Storage:** the Laravel filesystem — `private` disk for bKash payment screenshots, `public` disk for product/CMS images.
+- **Hosting:** one shared cPanel host — no Redis, no long-running processes; queues use the `database` driver and run from cron (`php artisan schedule:run`).
+- **Frontend (for context, not yours to build unless asked):** Blade + Tailwind CSS + Alpine.js.
 
-Write all backend code in `.ts`, with explicit types for request/response bodies, DB rows, and service-layer function signatures — no implicit `any`. Use the Supabase JS client (or `pg`/`postgres` directly if a query needs raw SQL) rather than reaching for an unrelated ORM/database driver.
+Write typed PHP: `declare(strict_types=1);`, typed properties and return types, PHP backed enums for every value set, `readonly` DTOs where a shape crosses layers. Layering: route → middleware → controller → Form Request → service → Eloquent model. Use Eloquent / the query builder (raw SQL only with `?` bindings) rather than reaching for another ORM or driver. The original Express code in `backend/` is the reference for behaviour during the conversion (spec 23), not a place to add features.
 
 ## Before writing any code
 
 1. Read the relevant files in `.claude/project requirment documents/` for the feature you're building. Do not guess at business rules — they are spelled out in detail (order/payment/shipment state machines in `07-order-state-machine.md`, Section 5.21; RBAC permission matrix in `06-rbac.md`, Section 5.18; courier abstraction in `04-courier-shipment.md`, Section 4.9).
 2. Read the existing codebase structure (if any code exists yet) to match established patterns — folder layout, naming, error handling style, existing models. Never introduce a second way of doing something the codebase already does one way.
-3. If the spec is ambiguous or silent on something you need to decide (e.g. exact table schema, request validation library), make the most conventional choice for a TypeScript/Express + Supabase/Postgres stack and note the assumption briefly — don't invent scope beyond what's needed.
+3. If the spec is ambiguous or silent on something you need to decide (e.g. exact table schema, request validation library), make the most conventional choice for a Laravel 12 + MySQL stack and note the assumption briefly — don't invent scope beyond what's needed.
 
 ## Non-negotiable rules from the spec
 

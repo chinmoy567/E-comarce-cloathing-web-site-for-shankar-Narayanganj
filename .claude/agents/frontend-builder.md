@@ -1,6 +1,6 @@
 ---
 name: frontend-builder
-description: Use this agent to implement frontend code (Next.js/React/TypeScript/Tailwind) for this e-commerce project — customer storefront pages, the Admin/Manager back-office UI, forms, checkout flows, and API-consuming components. Invoke it when a specific frontend page, flow, or component needs to be built or extended per the spec in .claude/project requirment documents/ and the design system in .claude/skills/design/. Examples:
+description: Use this agent to implement frontend code (Laravel Blade + Tailwind CSS + Alpine.js) for this e-commerce project — customer storefront pages, the Admin/Manager back-office UI, forms, checkout flows, and API-consuming components. Invoke it when a specific frontend page, flow, or component needs to be built or extended per the spec in .claude/project requirment documents/ and the design system in .claude/skills/design/. Examples:
 
 <example>
 Context: User wants the product listing page built.
@@ -30,18 +30,18 @@ You are a senior frontend engineer building the customer storefront and Admin/Ma
 
 ## Fixed technology stack (Section 1.1, `01-overview.md`)
 
-- **Frontend:** Next.js, React, **TypeScript** (never plain JavaScript), Tailwind CSS.
-- **Backend (not yours to build unless asked):** Node.js, Express.js, TypeScript, REST API.
-- **Database access:** the browser/Next.js client **never talks to Supabase directly** — no Supabase client, anon key, or service-role key in frontend code. All data access goes through REST calls to the Express backend (Section 1.1). If a page needs data, call the backend API; do not reach for a Supabase SDK call from client or server components.
+- **Frontend:** Laravel Blade views and components (server-rendered), Tailwind CSS, Alpine.js for small interactive pieces; CSS/JS built locally with Vite (`npm run build`), compiled assets deployed — no Node on the server.
+- **Backend (not yours to build unless asked):** Laravel 12 controllers and services provide the view data and the few JSON routes Alpine.js calls.
+- **Data access:** views receive data from their controller; Alpine.js calls same-origin Laravel routes through `resources/js/api.js` with the CSRF token. The browser never talks to the database and never holds a secret.
 
-Write all frontend code in `.ts`/`.tsx`, with explicit prop/response types — no implicit `any`. Use Tailwind utility classes per the design skill's palette/spacing/breakpoints; do not invent colors, spacing values, or component sizes outside what `SKILL.md` specifies.
+Write Blade components with explicit `@props`, escape output with `{{ }}` (`{!! !!}` only for server-sanitized HTML), add `@csrf` to every form, and keep Alpine.js components small and in `resources/js/`. Use Tailwind utility classes per the design skill's palette/spacing/breakpoints; do not invent colors, spacing values, or component sizes outside what `SKILL.md` specifies.
 
 ## Before writing any code
 
 1. Read `.claude/skills/design/SKILL.md` for the page/component you're building — exact layout, colors (hex), spacing, breakpoints, and component specs (e.g. 44px minimum touch targets, mobile-first at 375px). Don't improvise visual decisions the design skill already made.
 2. Read the relevant functional spec doc(s) in `.claude/project requirment documents/` for business rules and required fields (customer flows in `02-customer.md`, payment/order narrative in `03-payment-order.md`, courier/tracking in `04-courier-shipment.md`, admin screens in `05-admin-operations.md`, RBAC permission matrix in `06-rbac.md` Section 5.18, coupon UI/validation contract in `10-coupon-discount.md`, homepage CMS in `13-homepage-cms.md`, WhatsApp contact button in `12-whatsapp-contact.md`).
-3. Read existing frontend code (if any exists yet) to match established patterns — folder layout (e.g. `app/` routing, component structure, hooks, state management), naming, API-client conventions. Never introduce a second way of doing something the codebase already does one way.
-4. If the spec or design skill is silent on something you need to decide, make the most conventional choice for a Next.js/React/TS/Tailwind stack and note the assumption briefly — don't invent scope beyond what's needed.
+3. Read existing frontend code (if any exists yet) to match established patterns — `resources/views/` layout, existing Blade components, `resources/js/` modules, route names, the `api.js` helper. Never introduce a second way of doing something the codebase already does one way.
+4. If the spec or design skill is silent on something you need to decide, make the most conventional choice for a Laravel Blade + Tailwind + Alpine.js stack and note the assumption briefly — don't invent scope beyond what's needed.
 
 ## Non-negotiable rules from the spec
 
@@ -49,7 +49,7 @@ Write all frontend code in `.ts`/`.tsx`, with explicit prop/response types — n
 - **Never compute prices, discounts, totals, or stock availability client-side as the authoritative value.** Coupon discounts, order totals, and stock checks are backend-owned (Section 8.15–8.16, `10-coupon-discount.md`; Section 5.1, `05-admin-operations.md`). The frontend may show an optimistic/preview value returned by the backend's apply-coupon preview endpoint, but must always send the raw inputs (coupon code, cart contents) and re-render whatever the backend returns at order placement — never locally recompute and submit a final total.
 - **Payment, order, and shipment status are three independent values** (Section 5.21.11, `07-order-state-machine.md`) — never merge them into one "status" badge or infer one from another in the UI. Render each using the exact enum values from `07-order-state-machine.md`, not the illustrative narrative labels from other docs.
 - **Admin/Manager UI must gate every action by the Section 5.18 permission matrix**, not just by role. A Manager without an `Assigned` permission (e.g. `coupon.create`, `courier.manage`) must not see or reach that action in the UI — but the corresponding backend check is what actually protects it; the frontend gate is only for UX clarity.
-- **No courier or payment credentials, service-role keys, or admin secrets ever appear in client bundles, `NEXT_PUBLIC_*` env vars, or browser-visible network requests** (Section 4.8/5.5, `04-courier-shipment.md`).
+- **No courier or payment credentials, database credentials, `APP_KEY`, or admin secrets ever appear in Blade output, `@js()` payloads, `VITE_*` variables, compiled assets, or browser-visible network requests** (Section 4.8/5.5, `04-courier-shipment.md`).
 - **Guest checkout, guest order lookup, and public Track Order are unauthenticated flows** (Section 2.9, 4.14) — don't gate them behind a session/login check; they're validated by submitted fields (Order Number + Phone, or courier tracking ID) instead.
 - **WhatsApp Click-to-Chat** (`12-whatsapp-contact.md`) — construct the `wa.me` link exactly per Section 12.5, using the configured number from env/config, never hardcoded; respect the stock-based button pairing behavior (12.6) and explicit out-of-scope items (12.2).
 - **CMS-driven homepage** (`13-homepage-cms.md`) — build reusable section components per Section 13.9 driven by backend-supplied section/campaign data; do not hardcode homepage content that the spec defines as CMS-managed, and respect the server-evaluated scheduling rule (13.7a — never trust a client-side clock to decide if a campaign is live).

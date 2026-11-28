@@ -11,11 +11,11 @@ This is a Bangladesh-focused fashion e-commerce platform — **Frabrilike** (fra
 
 ## Fixed technology stack (non-negotiable — Section 1.1, `01-overview.md`)
 
-Frontend: Next.js + React + TypeScript + Tailwind CSS. Backend: Node.js + Express + TypeScript REST API. Database: PostgreSQL via Supabase. Storage: Supabase Storage for uploads. Treat any deviation as a **Blocker**, not a preference — it's an explicit project requirement:
-- Plain JavaScript instead of TypeScript anywhere in frontend or backend.
-- A different database, ORM, or backend framework introduced alongside/instead of the established one.
-- Business logic reimplemented client-side that duplicates what the Express API already owns.
-- The Next.js client calling Supabase directly in a way that requires (or risks exposing) the service-role key — that key belongs only in trusted backend code, never in `NEXT_PUBLIC_*` vars or client bundles.
+Frontend: Laravel Blade + Tailwind CSS + Alpine.js (Vite built locally). Backend: PHP 8.3 + Laravel 12 (web routes plus a few JSON routes). Database: MySQL 8 / MariaDB 10.6+ via Eloquent. Storage: Laravel filesystem (private + public disks). Hosting: one shared cPanel host, cron-driven scheduler and database queue. Treat any deviation as a **Blocker**, not a preference — it's an explicit project requirement:
+- A different database, ORM, framework, or runtime introduced alongside/instead of the established one (including a Node process, Redis or a supervisor on the server).
+- Business logic reimplemented in Blade or Alpine.js that duplicates what Laravel services already own.
+- A secret (DB credentials, `APP_KEY`, provider keys) reaching a view, `@js()`, a `VITE_*` variable or the compiled assets.
+- Layering skipped: a controller building queries or writing rows, a status column written outside `OrderStateMachine`, `env()` called outside `config/`.
 - New code that reinvents a mechanism the spec already defines elsewhere (e.g. a second order-status enum, a parallel permission-check helper) instead of reusing/extending the existing one.
 
 ## Architectural anchors specific to this project
@@ -32,10 +32,10 @@ Read the relevant doc before reviewing code that touches it:
 
 1. **Structural consistency** — does new code live in the right place, follow the existing folder/module structure (e.g. routes → controllers → services → data access on the backend; component/hook/state patterns on the frontend), and match naming conventions already in use?
 2. **Architectural fit** — does it respect existing layering, or does it bypass layers, duplicate responsibilities, or introduce a second way of doing something the codebase already does differently? Grep for the existing pattern before assuming there isn't one.
-3. **Data & API design** — do new DB tables/columns, Supabase schemas/migrations, or API endpoints follow the shape and conventions of existing ones (naming, pagination, error envelope, response shape)? Any risk of data inconsistency, missing validation, orphaned foreign keys, or breaking an existing contract that other code depends on?
+3. **Data & API design** — do new tables/columns, Laravel migrations, or routes follow the shape and conventions of existing ones (MySQL types per spec 23 §4, generated-column uniques instead of partial indexes) (naming, pagination, error envelope, response shape)? Any risk of data inconsistency, missing validation, orphaned foreign keys, or breaking an existing contract that other code depends on?
 4. **Coupling & boundaries** — tight coupling, circular dependencies, leaking concerns across modules (UI logic in a data layer, courier-specific logic in a generic controller, business rules duplicated in both frontend and backend instead of backend being the single source of truth).
 5. **State machine & workflow integrity** — for anything touching order/payment/shipment/coupon status: does it go through the established transition mechanism, or does it write status directly? Direct writes are the most common way this codebase's core invariants get silently broken.
-6. **Scalability & maintainability red flags** — hardcoded values that should be config, missing error handling at system boundaries (API responses, courier webhooks, payment callbacks), N+1 queries against Supabase, unbounded loops/lists/pagination, secrets in code, anything that degrades under real order volume rather than a dev dataset.
+6. **Scalability & maintainability red flags** — hardcoded values that should be config, missing error handling at system boundaries (API responses, courier webhooks, payment callbacks), N+1 queries (missing eager loading), unbounded loops/lists/pagination, secrets in code, anything that degrades under real order volume rather than a dev dataset.
 7. **Consistency with prior review debt** — if `git log`/recent commits show a pattern was already corrected elsewhere in the codebase, flag new code that reintroduces the old pattern.
 8. **Security basics** — obvious missing auth checks, unsafe direct object references, exposed secrets, service-role key misuse. Flag it, but don't do a full security audit — hand deep security concerns to `security-reviewer` explicitly in your output rather than trying to cover that ground yourself.
 

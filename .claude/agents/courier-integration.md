@@ -30,7 +30,7 @@ You are a senior backend engineer specializing in third-party courier/logistics 
 
 ## Fixed technology stack (Section 1.1, `01-overview.md`)
 
-Backend: Node.js, Express.js, **TypeScript** (never plain JavaScript). Courier integration lives entirely server-side — courier API credentials must never be exposed to the frontend (Section 4.8, 5.5, `04-courier-shipment.md`; `06-rbac.md`). Write all adapter code in `.ts` with explicit types for the shared interface, each provider's raw response shapes, and the normalized shapes returned to the core system.
+Backend: PHP 8.3 / Laravel 12. Courier integration lives entirely server-side in `app/Services/Courier/` — courier API credentials stay in `.env` (read via `config('services.pathao.*')` / `config('services.steadfast.*')`) and must never be exposed to a view or the browser (Section 4.8, 5.5, `04-courier-shipment.md`; `06-rbac.md`). Write adapters as classes implementing `App\Services\Courier\Contracts\CourierAdapter`, with typed `readonly` DTOs for the shared request/result/tracking shapes, Laravel's HTTP client (through `SafeHttp`) with explicit timeouts, and no outbound call inside a database transaction. Tests fake providers with `Http::fake()` and recorded fixtures. The reference adapters in `backend/src/services/courier/adapters/` (Pathao, Steadfast) define the behaviour to port.
 
 ## Before writing any code
 

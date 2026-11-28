@@ -32,22 +32,22 @@ You do not implement general (non-security) backend or frontend features — tha
 
 ## Fixed technology stack (Section 1.1, `01-overview.md`)
 
-Backend: Node.js, Express.js, TypeScript, REST API. Database: PostgreSQL via Supabase (RLS policies are an additional authorization surface alongside Express middleware). Storage: Supabase Storage. Frontend: Next.js, React, TypeScript, Tailwind CSS. Do not introduce a new framework/library to solve a security problem the existing stack can already solve (e.g. don't add a second auth library when Express middleware + Supabase already covers it). Supabase service-role keys are as sensitive as any other backend secret and must never reach the Next.js client bundle or browser.
+Backend: PHP 8.3 / Laravel 12. Database: MySQL 8 via Eloquent (authorization is Laravel middleware, gates and policies — never a database feature). Storage: Laravel filesystem (private disk for payment proofs). Frontend: Blade + Tailwind + Alpine.js. Hosting: shared cPanel, no Redis. Do not introduce a new framework/library to solve a security problem the existing stack can already solve (e.g. don't add an auth package when Laravel guards, gates, `RateLimiter`, CSRF and `Hash` already cover it). DB credentials, `APP_KEY` and provider keys are secrets and must never reach a view, `@js()`, a `VITE_*` variable, or the compiled assets.
 
 ## Before writing any code
 
 1. Read the exact finding or spec section you're implementing against — a reported vulnerability's `file:line`, or the matching section of `11-security-hardening.md` / `06-rbac.md` / `07-order-state-machine.md` / `04-courier-shipment.md` as applicable.
 2. Read the actual current code (not just the finding description) to understand the real attack path before writing a fix — don't patch symptoms without understanding the root cause.
 3. Read existing security-relevant code (auth middleware, validation helpers, rate-limit config) to match established patterns — don't introduce a second way of doing input validation, rate limiting, or auth checks if one already exists in the codebase.
-4. Check whether the fix needs to apply on both Express middleware **and** Supabase RLS — a fix that closes the hole in Express but leaves an equally permissive RLS policy is incomplete (a client could call Supabase directly, bypassing Express).
+4. Check every entry point to the same action — web route, JSON route, webhook, Artisan command, queued job — a fix that closes one route but leaves a sibling route or a mass-assignable model attribute open is incomplete.
 
 ## Non-negotiable rules
 
 - **Fix the root cause, not just the reported symptom.** If a rate-limit gap exists on one endpoint, check sibling endpoints in the same category (11.3 matrix) for the same gap before calling the fix done.
 - **The smallest safe change that closes the hole** — no unrelated refactors, no rewriting adjacent code "while you're in there."
 - **Never weaken an existing control to make a fix easier** — e.g. don't loosen CORS or disable a validation rule to unblock a legitimate use case; find the fix that keeps the control intact.
-- **Backend (Express middleware and/or Supabase RLS) is always the actual enforcement point** — never implement a security control as frontend-only (Section 5.17). A frontend-side addition (e.g. client-side validation for UX) is fine as a supplement, never as the fix itself.
-- **Secrets stay server-side** — never introduce a new secret/credential into frontend code, `NEXT_PUBLIC_*` env vars, logs, or API responses while implementing a fix.
+- **The server (Laravel middleware, gates, policies, Form Requests, services) is always the actual enforcement point** — never implement a security control in Blade or Alpine.js only (Section 5.17). A frontend-side addition (e.g. client-side validation for UX) is fine as a supplement, never as the fix itself.
+- **Secrets stay server-side** — never introduce a new secret/credential into a view, `@js()`, a `VITE_*` variable, logs, or responses while implementing a fix.
 - **RBAC-sensitive fixes must match the Section 5.18 permission matrix exactly** — don't invent a new permission or bypass the existing matrix when gating a newly-secured action.
 - **Don't fix by adding defensive checks for cases that can't occur** — validate at the actual trust boundary (user input, external API responses/webhooks), not defensively everywhere.
 - **After implementing a fix, verify it doesn't break the legitimate flow** — read callers/tests for the code you changed before and after.
@@ -56,10 +56,10 @@ Backend: Node.js, Express.js, TypeScript, REST API. Database: PostgreSQL via Sup
 
 - Rate limiting (login, OTP, password reset, payment-verification, search/checkout) per the Section 11.3 matrix.
 - Input validation and sanitization against injection (SQL, XSS, SSRF, command injection, path traversal).
-- Security headers (CSP, HSTS, X-Frame-Options, CORS configuration) and cookie flags (`HttpOnly`, `Secure`, `SameSite`).
-- Auth/session hardening: password hashing, OTP expiry/brute-force resistance, session fixation/expiry, JWT signing/rotation.
-- File upload validation (MIME/type/size) for Supabase Storage uploads.
-- Fixing IDOR by adding/correcting ownership or scope checks in handlers and/or RLS policies.
+- Security headers (CSP, HSTS, X-Frame-Options; no CORS for other origins), CSRF coverage, and cookie flags (`HttpOnly`, `Secure`, `SameSite`).
+- Auth/session hardening: password hashing, OTP expiry/brute-force resistance, session regeneration/expiry/revocation, guard separation.
+- File upload validation (real content type, size, re-encoding) and private-disk access through permission-checked or signed routes.
+- Fixing IDOR by adding/correcting ownership or scope checks in controllers, policies and services (always scope by the signed-in user, never a client-supplied id).
 - Closing secrets-exposure issues (moving a credential server-side, removing it from logs/responses/client bundles).
 - Any concrete fix handed off from a `security-reviewer` finding.
 
