@@ -33,6 +33,8 @@ function configure(extra: Record<string, string | undefined> = {}) {
   process.env.META_PIXEL_ID = '123456789';
   process.env.META_CAPI_ACCESS_TOKEN = 'SECRET-TOKEN';
   delete process.env.META_GRAPH_API_VERSION;
+  // setup.ts loads backend/.env, which may hold a real test code; tests opt in explicitly.
+  delete process.env.META_TEST_EVENT_CODE;
   Object.assign(process.env, extra);
   resetEnvCache();
 }
@@ -77,6 +79,30 @@ describe('sendMetaCapiEvent', () => {
     await expect(sendMetaCapiEvent(payload, {}, {})).resolves.toBeUndefined();
     expect(safeFetch).toHaveBeenCalledTimes(1);
     expect(createMetaEventLog).toHaveBeenCalledWith({}, expect.objectContaining({ status: 'FAILED' }));
+  });
+
+  it('omits test_event_code when META_TEST_EVENT_CODE is unset', async () => {
+    safeFetch.mockResolvedValue({ ok: true, status: 200 });
+    await sendMetaCapiEvent(payload, {}, {});
+    const body = JSON.parse((safeFetch.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+    expect('test_event_code' in body).toBe(false);
+  });
+
+  it('adds test_event_code at the top level (beside data) when META_TEST_EVENT_CODE is set', async () => {
+    configure({ META_TEST_EVENT_CODE: 'TEST12345' });
+    safeFetch.mockResolvedValue({ ok: true, status: 200 });
+    await sendMetaCapiEvent(payload, {}, {});
+    const body = JSON.parse((safeFetch.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+    expect(body.test_event_code).toBe('TEST12345');
+    expect(body.data[0]).not.toHaveProperty('test_event_code');
+  });
+
+  it('treats a blank META_TEST_EVENT_CODE as unset', async () => {
+    configure({ META_TEST_EVENT_CODE: '   ' });
+    safeFetch.mockResolvedValue({ ok: true, status: 200 });
+    await sendMetaCapiEvent(payload, {}, {});
+    const body = JSON.parse((safeFetch.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+    expect('test_event_code' in body).toBe(false);
   });
 
   it('records SKIPPED and makes no request without configuration', async () => {

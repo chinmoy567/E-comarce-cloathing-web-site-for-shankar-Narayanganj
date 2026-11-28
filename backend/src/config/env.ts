@@ -116,6 +116,9 @@ const envSchema = z.object({
   META_PIXEL_ID: z.string().min(1).optional(),
   META_CAPI_ACCESS_TOKEN: z.string().min(1).optional(),
   META_GRAPH_API_VERSION: z.string().min(1).optional(),
+  // Events Manager "Test events" code. Development/testing only: when set, every CAPI request
+  // carries it and Meta shows the events in the Test events tab instead of counting them.
+  META_TEST_EVENT_CODE: blankToUndefined(z.string().min(1).max(64).optional()),
 
   // Spec 14 parcel weight sent to the courier when no product weight is set.
   // Couriers price by weight, so this is configuration, not a constant in code.

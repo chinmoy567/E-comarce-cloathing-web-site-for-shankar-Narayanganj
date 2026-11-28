@@ -71,6 +71,9 @@ export async function sendMetaCapiEvent(
         },
       },
     ],
+    // Top-level beside `data`, per Meta's "Using the API" docs. Sent only when configured;
+    // it must be absent in production so events count normally.
+    ...(env.META_TEST_EVENT_CODE ? { test_event_code: env.META_TEST_EVENT_CODE } : {}),
   });
 
   try {
