@@ -1,6 +1,8 @@
 # 00 — Implementation Spec Index
 
-Twenty-one sequential, independently buildable slices covering the full requirement set in `.claude/project requirment documents/`. Each spec file is self-contained: a future session opens exactly one of them, reads only the PRD sections it cites, and implements that slice end to end.
+Twenty-one sequential, independently buildable feature slices covering the full requirement set in `.claude/project requirment documents/`, plus spec **23**, the conversion plan from the original Express/Next.js/PostgreSQL implementation to the fixed Laravel 12 + Blade + MySQL stack on shared cPanel hosting. Each spec file is self-contained: a future session opens exactly one of them, reads only the PRD sections it cites, and implements that slice end to end in Laravel.
+
+All specs describe the Laravel application in `laravel/` (paths such as `app/`, `routes/`, `database/migrations/` and `tests/` are relative to it). The original implementation in `backend/`, `frontend/` and `shared/` is the reference the conversion follows; it is removed at the end of spec 23. There is no spec 22: that number is used by the existing `spec-22-storage` test folder.
 
 Spec **21** is the one slice with no PRD of its own: it implements shipping-fee computation, which every PRD total assumes exists but none defines. It is numbered last but **built before 11**.
 
@@ -12,18 +14,18 @@ These files describe **how to build**, in the order it must be built. The PRDs r
 
 | # | Title | PRD sections covered | Depends on | Summary |
 | --- | --- | --- | --- | --- |
-| 01 | Repository Foundation, Express Bootstrap, and Shared API Conventions | 01-overview §1, §1.1; 11-security §11.4–11.6, §11.9 | — | Workspace, Express + Next.js bootstrap, Supabase service-role client, error taxonomy, validation and pagination conventions, Tailwind design tokens, migration runner. |
+| 01 | Repository Foundation, Laravel Bootstrap, and Shared Conventions | 01-overview §1, §1.1; 11-security §11.4–11.6, §11.9 | — | Laravel 12 app in `laravel/`, MySQL connection, exception taxonomy and JSON error envelope, Form Request and pagination conventions, Blade layouts with the Tailwind design tokens (Vite, built locally), Laravel migrations, Pest. |
 | 02 | Core Schema: Identity, Role Enum, Address Model, Audit Log | 02-customer §2.1, §2.2, §2.9.4; 05-admin §5.7; 06-rbac §5.12.3, §5.16, §5.18, §5.19; 07-state-machine §5.21.11; 11-security §11.7 | 01 | `users`, `customers` (registered + guest, one row per phone), the Bangladesh address model with its two discriminators, the seeded permission catalogue, grants, and the append-only audit log. |
-| 03 | Admin Seed, Back-office Auth, RBAC Middleware, Manager Accounts | 02-customer §2.4, §2.7, §2.8; 06-rbac §5.10–5.19; 11-security §11.3, §11.5, §11.7 | 01, 02 | Idempotent system-Admin seed, scoped admin sessions, `requirePermission`, Manager CRUD and permission grants under the full hierarchy rules, all audited. |
+| 03 | Admin Seed, Back-office Auth, RBAC Middleware, Manager Accounts | 02-customer §2.4, §2.7, §2.8; 06-rbac §5.10–5.19; 11-security §11.3, §11.5, §11.7 | 01, 02 | Idempotent system-Admin seeder, the `admin` session guard, permission gates and `can:` middleware, Manager CRUD and permission grants under the full hierarchy rules, all audited. |
 | 04 | Rate Limiting, Abuse Protection, Security Hardening | 11-security §11.2–11.6, §11.9; 02-customer §2.5, §2.9.7; 04-courier §4.16; 09-fraud §7.6; 10-coupon §8.28 | 01–03 | One configurable limiter registry keyed by identifier + IP, 429 + `Retry-After`, plus the shared upload validator, HTML sanitizer, and SSRF-guarded fetch every later slice uses. |
 | 05 | Catalogue Schema and Admin Catalogue Management | 05-admin §5.1; 06-rbac §5.18; 01-overview §1.1; 13-cms §13.5, §13.6, §13.9; 10-coupon §8.12, §8.14 | 01–04 | Categories, products, attributes, variants, slugs, visibility and Featured flags, and the atomic `decrementStock`/`restoreStock` primitives spec 12 calls. |
-| 06 | Supabase Storage and Image Uploads | 01-overview §1.1; 05-admin §5.1; 11-security §11.4, §11.6; 13-cms §13.11 | 01–05 | Public product-image and private payment-proof buckets, content-sniffed validation with re-encoding, and the permission-gated signed-URL pattern specs 11 and 17 reuse. |
-| 07 | Storefront Catalogue Browsing and SEO Foundation | 01-overview §1.1; 02-customer §2; 05-admin §5.1; 13-cms §13.9, §13.15; 12-whatsapp §12.3 | 01, 04–06 | Public catalogue endpoints with a customer-safe projection, category/product/search pages, the shared `<ProductCard />`, and the full SEO contract (metadata, canonicals, JSON-LD, sitemap, robots). |
+| 06 | File Storage (Laravel Filesystem) and Image Uploads | 01-overview §1.1; 05-admin §5.1; 11-security §11.4, §11.6; 13-cms §13.11 | 01–05 | Public disk for product/CMS images and private disk for payment proofs, content-sniffed validation with re-encoding (Intervention Image, GD), and the permission-gated temporary signed route pattern specs 11 and 17 reuse. |
+| 07 | Storefront Catalogue Browsing and SEO Foundation | 01-overview §1.1; 02-customer §2; 05-admin §5.1; 13-cms §13.9, §13.15; 12-whatsapp §12.3 | 01, 04–06 | Public catalogue endpoints with a customer-safe projection, category/product/search Blade pages, the shared `<x-product-card>` component, and the full SEO contract (metadata, canonicals, JSON-LD, sitemap, robots). |
 | 08 | Customer Accounts: Registration, Login, Recovery, Profile | 02-customer §2.1–2.6, §2.9.4, §2.9.8; 06-rbac §5.19; 11-security §11.3, §11.7 | 01–04, 07 | Optional registration from the profile icon, scoped customer sessions, the §2.5 OTP rules exactly, profile completeness evaluation, and the phone-verified guest-account claim. |
 | 09 | Shopping Cart and Wishlist | 02-customer §2, §2.9.1, §2.9.3; 03-payment §3; 05-admin §5.1; 10-coupon §8.15a, §8.16 | 01–05, 07, 08 | Server-side cart with no stored prices, `resolveCartForPricing()` (the single pricing source for specs 10 and 11), guest→account merge, and the wishlist. |
 | 10 | Coupon Engine and Admin Coupon Management | 10-coupon §8.1–8.31; 06-rbac §5.18 | 01–05, 09 | The seven ordered validation checks, the calculation chain, the public validate endpoint, admin CRUD with delete-vs-archive, and the transaction-safe `recordCouponUsage()` spec 11 calls. |
 | 11 | Checkout and the Order-Creation Transaction | 02-customer §2, §2.3, §2.9.1–2.9.4; 03-payment §3, §3.1, §3.2, §3.9; 07-state-machine §5.21; 10-coupon §8.15b–8.16b, §8.23, §8.25, §8.26; 04-courier §4.15 | 01–06, 08–10 | Guest-default checkout, one order-creation transaction (validate → re-price → revalidate coupon → insert → record usage), idempotency keys, initial statuses, and bKash submission with global Transaction ID uniqueness. |
-| 12 | The Order/Payment/Shipment State Machine Service | **07-state-machine §5.21 in full**; 05-admin §5.1; 04-courier §4.6; 08-analytics §6.3, §6.8; 10-coupon §8.27; 06-rbac §5.16, §5.18 | 01–03, 05, 11 | The only writer of any status column: three transition tables, permission and actor checks, stock decrement/restore, the atomic `DELIVERED`/`RETURNED` cascades, idempotent courier sync, and a database trigger blocking direct writes. |
+| 12 | The Order/Payment/Shipment State Machine Service | **07-state-machine §5.21 in full**; 05-admin §5.1; 04-courier §4.6; 08-analytics §6.3, §6.8; 10-coupon §8.27; 06-rbac §5.16, §5.18 | 01–03, 05, 11 | The only writer of any status column: three transition tables, permission and actor checks, stock decrement/restore, the atomic `DELIVERED`/`RETURNED` cascades, idempotent courier sync, and a guard blocking direct status writes (MySQL trigger, or the application-level fallback in spec 23 §4.4). |
 | 13 | Admin Order Panel and Customer Management | 05-admin §5.2–5.4, §5.7; 03-payment §3.4; 07-state-machine §5.21.2, §5.21.3, §5.21.9; 06-rbac §5.18; 10-coupon §8.23 | 01–04, 06, 11, 12 | Order list and detail with three separate statuses, bKash verify/reject with reasons, COD confirmation, cancellation, COD collection resolution, and customer management. |
 | 14 | Courier Abstraction and Shipment Creation | 04-courier §4.1–4.5, §4.8–4.11, §4.15; 05-admin §5.5, §5.6; 07-state-machine §5.21.5, §5.21.7; 06-rbac §5.16; 10-coupon §8.21 | 01–04, 11, 12, 13 | Data-driven courier registry, one adapter contract for Pathao and Steadfast with status normalization, the `CREATING` concurrency lock, retry/change-courier, and the Cancel Shipment port spec 12 needs. |
 | 15 | Status Sync, Track Order, Guest Lookup, Order History | 04-courier §4.6, §4.7, §4.14–4.16; 02-customer §2.6, §2.9.5–2.9.7; 03-payment §3.6–3.8 | 01, 04, 08, 11, 12, 14 | Idempotent webhook and polling ingestion, the public Track Order page, the Order Number + phone guest lookup, and account order history — three deliberately separate features. |
@@ -32,13 +34,14 @@ These files describe **how to build**, in the order it must be built. The PRDs r
 | 18 | Meta Pixel and Conversions API | 08-analytics §6.1–6.9; 10-coupon §8.31; 13-cms §13.16 | 01, 04, 07, 09, 11, 12 | Dual-channel events with a shared `event_id`, `Purchase` firing exactly once on the `CONFIRMED` transition with the discounted total, hashed identifiers, and full failure isolation. |
 | 19 | WhatsApp Click-to-Chat Button | 12-whatsapp §12.1–12.8 | 07, 09 | One helper and one component building a `wa.me` link from the canonical product URL, stock-driven button pairing, fail-closed config — no backend, no dependency. |
 | 20 | Analytics and Business Reports | 05-admin §5.9; 06-rbac §5.18; 10-coupon §8.29, §8.30; 11-security §11.4 | 01–05, 10–14 | All seven §5.9 report groups, bounded and paginated, with one stated revenue-recognition rule, aggregate-only customer data, and asynchronous CSV export. |
+| 23 | Conversion to Laravel + Blade + MySQL on Shared cPanel Hosting | 01-overview §1.0, §1.1; 11-security §11.2–11.9; all PRDs (behaviour must not change) | 01–21 (current implementation) | Target architecture and hosting limits, Laravel layout, module mapping from Express/Next.js, full PostgreSQL → MySQL schema mapping, Supabase → MySQL data migration with verification and rollback, sessions/CSRF/limits/uploads, integrations, Blade SEO, cPanel deployment and backups. |
 | 21 | Shipping Fee Computation | *(no PRD defines it)* — implements the charge assumed by 10-coupon §8.14c, §8.15c, §8.16a/b; 03-payment §3.9; 02-customer §2.2; 04-courier §4.2 | 01, 02, 03, 09 | The one authority for `shipping_amount`: an admin-managed zone/rate table (district + metropolitan discriminator), free-shipping thresholds, and `computeShipping()`. Built **before 11**, which calls it. |
 
 ---
 
 ## Recommended build order
 
-Build strictly in numeric order. The numbering is dependency order, not PRD order.
+Build strictly in numeric order. The numbering is dependency order, not PRD order. For the Laravel conversion, follow spec 23 §11, which walks the same order and adds the schema, import, staging and cut-over steps.
 
 **Foundation (01–04)** — nothing else can start. 01 fixes the layering and error/validation conventions every later route follows; 02 fixes the identity, address, and audit schema; 03 makes the back-office reachable and gated; 04 makes every endpoint abuse-resistant and supplies the shared upload, sanitization, and outbound-fetch helpers.
 
@@ -54,11 +57,11 @@ Build strictly in numeric order. The numbering is dependency order, not PRD orde
 
 ### Which slices unblock the most downstream work
 
-1. **02 — Core schema.** Fourteen later specs read `customers`, `audit_logs`, or `withTransaction`. The phone-unique `customers` row is the single join point behind guest order history, risk-check caching, and per-customer coupon limits (§2.9.4, §7.6, §8.8) — three features that silently break if this row is modelled as three things.
+1. **02 — Core schema.** Fourteen later specs read `customers`, `audit_logs`, or `DB::transaction()`. The phone-unique `customers` row is the single join point behind guest order history, risk-check caching, and per-customer coupon limits (§2.9.4, §7.6, §8.8) — three features that silently break if this row is modelled as three things.
 2. **12 — State machine.** Every order-touching slice after it (13, 14, 15, 18) calls it and none may write a status column directly. It is also where the stock rules, the `Purchase` timing, and the atomic cascades are actually enforced (§5.1, §6.3, §5.21.6).
-3. **01 — Foundation.** Every route in the system inherits its error shape, validation mechanism, pagination helper, and layering.
+3. **01 — Foundation.** Every route in the system inherits its error shape, Form Request validation, pagination convention, and layering.
 4. **11 — Order creation.** Specs 12–16, 18, and 20 all read the tables it creates; it is also where the PRDs' strongest security rule — never trust a client-supplied price or total — is first enforced end to end.
-5. **04 — Security hardening.** Eight later slices mount a limiter it defines, and three use its upload validator, sanitizer, or SSRF-guarded fetch rather than writing their own.
+5. **04 — Security hardening.** Eight later slices mount a limiter it defines, and three use its upload validator, sanitizer, or SSRF-guarded HTTP helper rather than writing their own.
 
 ---
 
@@ -101,7 +104,7 @@ Each is recorded in the "Open questions / assumptions" section of the spec that 
 
 Two further gaps found and resolved during the coverage audit:
 
-7. **No Admin password recovery** — **RESOLVED: spec 03.** §2.5's flow is customer-and-email-only and §5.12.3 makes the seeded Admin non-deletable, so a forgotten password would leave the platform unadministrable. Specified as `npm run admin:reset-password`: a server-side CLI (never an HTTP endpoint), scoped to `is_system_admin`, forcing a change at next login, revoking all sessions, and writing an `OUT_OF_BAND_ADMIN_RESET` audit entry. Adds no permission key, role or UI.
+7. **No Admin password recovery** — **RESOLVED: spec 03.** §2.5's flow is customer-and-email-only and §5.12.3 makes the seeded Admin non-deletable, so a forgotten password would leave the platform unadministrable. Specified as `php artisan admin:reset-password`: a server-side Artisan command run over SSH (never an HTTP endpoint), scoped to `is_system_admin`, forcing a change at next login, revoking all sessions, and writing an `OUT_OF_BAND_ADMIN_RESET` audit entry. Adds no permission key, role or UI.
 8. **Coupon rounding mode unspecified** (§8.14a) — **RESOLVED: spec 10.** Half-up, 2 decimals, decimal arithmetic, applied in exactly one function so the preview and the placement revalidation (§8.15a, §8.15b) cannot disagree by a taka; the discount is rounded, not the total, so the structural `CHECK` in spec 11 cannot fail on an artefact.
 
 Three smaller conflicts, resolved in favour of the requirement files per CLAUDE.md §1: the design system implies a **product rating/review feature no PRD defines** (specs 05, 07 — omitted); the `seo` skill would exclude out-of-stock products from the sitemap while the PRDs treat out-of-stock as a transient state of a live product (spec 07 — included, Inactive excluded instead); and the `backend`/`security` skills refer to a **risk-check cache TTL that §7.6 never documents** (spec 16 — no automatic expiry, since §7.2 forbids automatic checks).
@@ -114,9 +117,9 @@ Decided while adding the frontend detail to specs 14–21; each is recorded wher
 
 | Decision | Where |
 | --- | --- |
-| Storefront routes: `/products`, `/product/[slug]`, `/category/[slug]`, `/search`, `/track-order`, `/orders/lookup`, `/account/orders/[orderNumber]`. Specs 07/19 text using `/c/[slug]` and `/p/[slug]` is read as `/category/[slug]` and `/product/[slug]`. | 07, 15, 17, 19 |
-| Admin order route parameter is `[orderNumber]`, not `[id]`. | 13, 14, 16 |
-| One pricing function, `priceCheckout()`, backs both `POST /api/checkout/validate` and `createOrder()`; the validate response is `CheckoutPricing`. | 11, 21 |
+| Storefront routes: `/products`, `/product/{slug}`, `/category/{slug}`, `/search`, `/track-order`, `/orders/lookup`, `/account/orders/{orderNumber}` (the same URLs as the original Next.js site). Specs 07/19 text using `/c/{slug}` and `/p/{slug}` is read as `/category/{slug}` and `/product/{slug}`. | 07, 15, 17, 19 |
+| Admin order route parameter is `{orderNumber}`, not `{id}`. | 13, 14, 16 |
+| One pricing function, `CheckoutPricing::priceCheckout()`, backs both `POST /api/checkout/validate` and `OrderCreationService::createOrder()`; the validate response is the `CheckoutPricing` array shape. | 11, 21 |
 | Metropolitan shipping zones key off the Upazila/Thana discriminator (`THANA` = metropolitan); the client sends `areaUnitType`, never a boolean. | 21 |
 | `Purchase` event id is `purchase:<order_number>`; customer order payloads return `purchaseEventId`. | 15, 18 |
 | Guest payment resubmission carries `phoneNumber` as proof of ownership. | 11, 15 |
