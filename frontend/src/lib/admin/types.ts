@@ -455,3 +455,36 @@ export type UnmatchedDistrictRow = {
   firstSeenAt: string;
   lastSeenAt: string;
 };
+
+/** Admin → Meta Tracking. The access token is write-only: no view ever carries it, only `tokenSet`. */
+export type MetaPixelView = {
+  id: string;
+  label: string;
+  pixelId: string;
+  testEventCode: string | null;
+  isEnabled: boolean;
+  tokenSet: true;
+  createdAt: string;
+  updatedAt: string;
+  lastEvent: {
+    eventName: string;
+    status: 'SENT' | 'FAILED' | 'SKIPPED';
+    httpStatus: number | null;
+    errorMessage: string | null;
+    sentAt: string;
+  } | null;
+};
+
+export type MetaPixelsOverview = {
+  pixels: MetaPixelView[];
+  usingEnvFallback: boolean;
+  envFallbackConfigured: boolean;
+};
+
+export type MetaTestEventResult = {
+  status: 'SENT' | 'FAILED' | 'SKIPPED';
+  httpStatus?: number;
+  errorMessage?: string;
+  eventId: string;
+  testEventCodeUsed: boolean;
+};
