@@ -283,7 +283,55 @@ include: [
 
 ---
 
-## 10. Final Priority
+## 11. Login Credentials for Web Testing
+
+Whenever you test anything in the web app (browser testing, manual API login,
+end-to-end checks, or any flow that needs a signed-in user), take the login
+credentials from **`userid_password.md`** in the project root.
+
+That file holds the user IDs and passwords for every test role:
+
+- **Admin**
+- **Manager** (`manager_test1`, `manager_test2`)
+- **Customer** accounts
+
+Rules:
+
+1. **Always read `userid_password.md` first** before logging in as any role.
+2. **Use only the user ID and password written in that file** for the role you are testing.
+3. **Never guess, invent, or try alternative passwords.** Do not reuse passwords from
+   memory, old notes, seed scripts, or other files when this file covers the role.
+4. If login fails with the listed credentials, **stop and tell the user**. Do not
+   retry with guessed passwords, and do not reset or change any account password
+   unless the user asks. Repeated failed logins can trigger rate limiting or lockout.
+5. If the role you need is not in the file, **ask the user** for the credentials.
+6. **Never print the passwords** in chat output, commits, logs, test fixtures, or
+   any other file. Refer to them only by role or user ID.
+
+---
+
+## 12. Commit and Push After Every Change
+
+After **every single small change** is complete and verified, commit it and push it
+to GitHub immediately. Do not batch several unrelated changes into one commit, and do
+not leave finished work uncommitted or unpushed.
+
+Rules:
+
+1. Make one small, focused commit per change, with a clear message
+   (e.g. `feat(meta): add Meta Tracking admin page`, `fix(cart): ...`, `docs: ...`).
+2. Run the relevant tests/checks before committing. Do not commit or push broken code.
+3. Push to the GitHub remote right after each commit.
+4. Never commit secrets: `.env` files, API keys, tokens, or credential files.
+   Check `git status` / the staged diff before every commit.
+5. Never force-push, rewrite history, or skip hooks (`--no-verify`) unless the user
+   explicitly asks.
+6. If a commit or push fails (hook failure, conflict, auth error), stop, fix the cause
+   or report it to the user. Do not work around it silently.
+
+---
+
+## 13. Final Priority
 
 Always prioritize:
 
