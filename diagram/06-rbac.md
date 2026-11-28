@@ -1,7 +1,7 @@
 # 06 - RBAC (Roles and Permissions)
 
-Source: `.claude/project requirment documents/06-rbac.md` (section 5.18 matrix), seeded in `backend/migrations/0002`.
-RBAC is enforced in Express middleware on every protected endpoint, never in the frontend and never via RLS.
+Source: `.claude/project requirment documents/06-rbac.md` (section 5.18 matrix), seeded by `laravel/database/seeders/PermissionSeeder.php`.
+RBAC is enforced on the server on every protected route — the `admin` guard plus `can:<permission>` middleware, gates and policies — never only in Blade or Alpine.js.
 
 ## 1. Roles and hierarchy
 
@@ -66,16 +66,16 @@ flowchart TD
 erDiagram
     users ||--o{ user_permissions : "assigned"
     permissions ||--o{ user_permissions : "key"
-    users { uuid id PK
-            user_role role
-            bool is_system_admin }
-    permissions { text key PK
-                  permission_tier admin_tier
-                  permission_tier manager_tier
-                  bool is_administrative }
-    user_permissions { uuid user_id FK
-                       text permission_key FK
-                       uuid granted_by FK }
+    users { char36 id PK
+            varchar role "CHECK ADMIN MANAGER CUSTOMER"
+            tinyint is_system_admin }
+    permissions { varchar key PK
+                  varchar admin_tier
+                  varchar manager_tier
+                  tinyint is_administrative }
+    user_permissions { char36 user_id FK
+                       varchar permission_key FK
+                       char36 granted_by FK }
 ```
 
 ## 5. Protection rules
@@ -83,5 +83,5 @@ erDiagram
 - Only an Admin can create, update, delete managers or assign permissions.
 - A Manager can never receive an administrative (`NO`) permission, even by assignment.
 - The System Admin account cannot be deleted, deactivated or demoted (partial unique index on `is_system_admin`).
-- Admin and Manager sessions use refresh-token rotation (`refresh_tokens`); a newly created manager must change the password on first login.
+- Admin and Manager sign in through the `admin` session guard (Laravel database sessions, regenerated at login, deleted on logout, deactivation or password change); a newly created manager must change the password on first login.
 - Permission and role changes are written to `audit_logs`.

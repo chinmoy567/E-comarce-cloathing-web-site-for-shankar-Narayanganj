@@ -1,6 +1,6 @@
 # 08 - Use Cases (Who Can Do What)
 
-Source: requirement docs 02 to 13 and `backend/src/routes`. Permission keys are in `06-rbac.md`.
+Source: requirement docs 02 to 13 and `laravel/routes` (reference: `backend/src/routes`). Permission keys are in `06-rbac.md`.
 
 ## 1. Actors
 
@@ -86,7 +86,7 @@ flowchart LR
     M -.->|if granted| Assigned
 ```
 
-Shipping zone and rate management requires `system.configure`, so it is Admin only (`routes/admin/shipping.routes.ts`).
+Shipping zone and rate management requires `system.configure`, so it is Admin only (`can:system.configure` on the `/admin/shipping` routes).
 
 ## 4. System and external use cases
 
@@ -104,7 +104,7 @@ flowchart LR
         Y4(["Restore stock on cancel or return"])
         Y5(["Send Purchase event after order CONFIRMED"])
         Y6(["Refresh daily report rollups"])
-        Y7(["Build report exports into Supabase Storage"])
+        Y7(["Build report exports onto the private disk (queued job)"])
         Y8(["Write audit log and status history"])
     end
 

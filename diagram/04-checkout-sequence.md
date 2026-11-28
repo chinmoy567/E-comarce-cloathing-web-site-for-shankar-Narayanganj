@@ -1,6 +1,6 @@
 # 04 - Checkout and Order Lifecycle Sequences
 
-Source: `backend/src/services/checkout.service.ts`, `checkoutPricing.ts`, `orderStatus.service.ts`,
+Source: `laravel/app/Services/Checkout/OrderCreationService.php`, `CheckoutPricing.php`, `App\Services\Orders\OrderStateMachine` (reference: `backend/src/services/checkout.service.ts`, `checkoutPricing.ts`, `orderStatus.service.ts`),
 `03-payment-order.md`, `10-coupon-discount.md`, `08-analytics-meta.md`, `09-fraud-risk-check.md`.
 
 Key idea: the browser only sends **what** the customer wants (product ids, quantities, address, coupon code).
@@ -8,15 +8,15 @@ The backend recomputes every price, discount, shipping fee and total.
 
 ## 1. Price preview (before placing the order)
 
-`POST /api/checkout/validate` uses the same `priceCheckout` function as order placement, so the preview and the
+`POST /api/checkout/validate` uses the same `CheckoutPricing::priceCheckout()` as order placement, so the preview and the
 real order cannot disagree. It is advisory only.
 
 ```mermaid
 sequenceDiagram
     actor C as Customer or Guest
-    participant FE as Next.js /checkout
-    participant API as Express API
-    participant DB as PostgreSQL
+    participant FE as /checkout page (Blade + Alpine.js)
+    participant API as Laravel app
+    participant DB as MySQL
 
     C->>FE: Enter address, coupon, payment method
     FE->>API: POST /api/checkout/validate (lines, district, couponCode)
@@ -32,13 +32,13 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     actor C as Customer or Guest
-    participant FE as Next.js
-    participant API as Express API
-    participant SV as checkout.service
-    participant DB as PostgreSQL
+    participant FE as Browser (Blade + Alpine.js)
+    participant API as Laravel app
+    participant SV as OrderCreationService
+    participant DB as MySQL
 
     C->>FE: Click Place Order
-    FE->>API: POST /api/customer/orders (idempotencyKey, lines, address, BKASH or COD)
+    FE->>API: POST /api/orders (idempotency_key, address, BKASH or COD, CSRF)
     API->>API: Rate limit, validate input
     API->>SV: createOrder
     SV->>DB: BEGIN
@@ -78,9 +78,9 @@ Stock is **not** decremented at placement. It is decremented at `CONFIRMED` (spe
 ```mermaid
 sequenceDiagram
     actor A as Admin or Manager
-    participant API as Express API (RBAC checked)
-    participant OS as orderStatus.service
-    participant DB as PostgreSQL
+    participant API as Laravel (auth:admin + can:)
+    participant OS as OrderStateMachine
+    participant DB as MySQL
     participant META as Meta CAPI
     participant RISK as BD Courier risk API
 

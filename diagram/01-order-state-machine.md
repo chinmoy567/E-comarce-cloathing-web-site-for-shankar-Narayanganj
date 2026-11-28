@@ -1,7 +1,7 @@
 # 01 - Order, Payment and Shipment State Machine
 
 Source: `.claude/project requirment documents/07-order-state-machine.md` (authoritative).
-Code: `backend/src/services/orderStateMachine.ts`, `orderStatus.service.ts`, `shipmentStatus.service.ts`.
+Code: `laravel/app/Services/Orders/OrderStateMachine.php` and `Transitions.php` (spec 12). Reference implementation: `backend/src/services/orderStateMachine.ts`, `orderStatus.service.ts`, `shipmentStatus.service.ts`.
 
 Three **independent** status fields live on every order. Shipment states (SHIPPED, IN_TRANSIT,
 OUT_FOR_DELIVERY) never appear in the order status; the order stays `PROCESSING` while the shipment moves.

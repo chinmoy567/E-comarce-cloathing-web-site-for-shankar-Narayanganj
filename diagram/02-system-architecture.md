@@ -1,7 +1,8 @@
 # 02 - System Architecture
 
-Source: `CLAUDE.md` section 3, `backend/src/routes/index.ts`, `backend/src/services/*`.
-The Express backend is the business-logic authority. The browser is never trusted for prices, stock, auth or order state.
+Source: `.claude/CLAUDE.md` section 3, `.claude/implementation specs/23-laravel-mysql-conversion.md` §1–§3.
+The Laravel application is the business-logic authority. The browser is never trusted for prices, stock, auth or order state.
+Everything below runs on **one shared cPanel host** (PHP 8.3 + MySQL + cron; no Node, Redis or long-running process at runtime).
 
 ## 1. High-level components
 
@@ -10,26 +11,26 @@ flowchart TB
     subgraph Client["Browser"]
         SF["Storefront<br/>customer and guest"]
         AD["Admin / Manager back-office"]
-    end
-
-    subgraph FE["Frontend: Next.js, React, TypeScript, Tailwind"]
-        PAGES["App Router pages<br/>SEO: metadata, sitemap, robots, JSON-LD"]
         PIXEL["Meta Pixel (browser)"]
+        ALP["Alpine.js<br/>small interactive pieces"]
     end
 
-    subgraph BE["Backend: Express.js REST API, TypeScript"]
-        MW["Middleware<br/>rate limit, auth, RBAC, validation"]
-        RT["Routes<br/>admin, customer, public, webhooks"]
-        CT["Controllers"]
-        SV["Services - business rules<br/>checkout, orderStatus, shipment,<br/>coupon, shipping, inventory, reports"]
-        RP["Repositories<br/>parameterized SQL"]
-        AX["External adapters<br/>courier, fraud, Meta CAPI"]
-        JOBS["Scheduled scripts<br/>pollCourierStatus, refreshReportRollups,<br/>processReportExports"]
-    end
-
-    subgraph DATA["Supabase"]
-        PG[("PostgreSQL")]
-        ST[("Storage<br/>homepage images, report exports")]
+    subgraph HOST["Shared cPanel host"]
+        subgraph APP["Laravel 12 / PHP 8.3"]
+            MW["Middleware<br/>request id, security headers, CSRF,<br/>rate limit, auth guards, can: permission"]
+            RT["Routes<br/>web.php (pages), admin.php, api.php (JSON, webhooks)"]
+            CT["Controllers"]
+            FR["Form Requests<br/>validation, unknown fields rejected"]
+            SV["Services - business rules<br/>checkout, OrderStateMachine, shipment,<br/>coupon, shipping, inventory, reports"]
+            EL["Eloquent models<br/>bound queries"]
+            BL["Blade views + components<br/>SEO: x-seo, sitemap, robots, JSON-LD"]
+            AX["External service classes<br/>courier, fraud, Meta CAPI, mail"]
+            Q["Database queue jobs<br/>SendMetaEvent, GenerateReportExport"]
+            CMD["Artisan commands<br/>courier:poll, reports:refresh,<br/>shipments:recover-stuck, db:backup"]
+        end
+        CRON["cron every minute<br/>php artisan schedule:run"]
+        DB[("MySQL 8<br/>InnoDB, utf8mb4")]
+        FS[("Laravel filesystem<br/>public: product + CMS images<br/>private: payment proofs, exports, backups")]
     end
 
     subgraph EXT["External services"]
@@ -37,52 +38,58 @@ flowchart TB
         STEAD["Steadfast"]
         BDC["BD Courier<br/>fraud / risk API"]
         META["Meta Conversions API"]
+        SMTP["SMTP mail"]
         WA["WhatsApp click-to-chat<br/>wa.me link"]
     end
 
-    SF --> PAGES
-    AD --> PAGES
-    PAGES -->|REST JSON| MW
+    SF -->|HTTPS pages, forms| MW
+    AD -->|HTTPS pages, forms| MW
+    ALP -->|same-origin JSON + CSRF| MW
     PIXEL -.->|browser events| META
-    MW --> RT --> CT --> SV --> RP --> PG
-    SV --> ST
+    MW --> RT --> CT --> FR --> SV --> EL --> DB
+    CT --> BL
+    SV --> FS
     SV --> AX
+    SV --> Q
     AX --> PATHAO
     AX --> STEAD
     AX --> BDC
     AX --> META
+    AX --> SMTP
     PATHAO -.->|webhook| RT
     STEAD -.->|webhook| RT
-    JOBS --> SV
+    CRON --> CMD --> SV
+    CRON -->|queue:work --stop-when-empty| Q
     SF -.-> WA
 ```
 
-## 2. Backend layering rule
+## 2. Layering rule
 
 ```mermaid
 flowchart LR
-    R["routes<br/>mount validation only"] --> C["controllers<br/>HTTP in and out"] --> S["services<br/>ALL business logic"] --> Q["repositories<br/>SQL only"] --> D[("PostgreSQL")]
-    S --> X["adapters<br/>one module per external API"]
+    R["routes<br/>middleware only"] --> C["controllers<br/>HTTP in, view or JSON out"] --> F["Form Requests<br/>validated() only"] --> S["services<br/>ALL business logic,<br/>DB::transaction"] --> M["Eloquent models<br/>bound queries"] --> D[("MySQL")]
+    S --> X["service classes<br/>one per external API,<br/>never inside a transaction"]
+    S --> J["queued jobs<br/>run by cron"]
 ```
 
-## 3. Route groups (`backend/src/routes`)
+## 3. Route groups (`laravel/routes`)
 
 | Mount | Audience | Purpose |
 | --- | --- | --- |
-| `/api/admin/*` | Admin, Manager | Auth, catalogue, orders, shipments, coupons, CMS, customers, managers, permissions, reports, couriers, shipping, audit logs |
-| `/api/customer/auth`, `/api/customer/orders` | Registered customer | Register, login, profile, own orders, place order |
-| `/api/products`, `/api/categories`, `/api/homepage` | Public | Browsing and homepage CMS |
-| `/api/coupons`, `/api/shipping`, `/api/checkout` | Public (rate limited) | Coupon preview, shipping quote, price preview |
-| `/api/orders/lookup`, `/api/track-order` | Public | Guest order lookup, courier tracking |
-| `/api/analytics` | Public | Meta events |
-| `/api/webhooks/courier/:code` | Courier (signature verified) | Inbound status updates |
-| `/api/geography`, `/api/health` | Public | Division/district/upazila data, health |
+| `/admin/*` (`routes/admin.php`, `auth:admin`) | Admin, Manager | Login, catalogue, orders, shipments, coupons, CMS, customers, managers, permissions, reports, couriers, shipping, Meta tracking, audit logs |
+| `/auth/*`, `/account/*` (`routes/web.php`, `auth:customer` for account) | Registered customer | Register, login, recovery, profile, addresses, own orders, wishlist |
+| `/`, `/products`, `/product/{slug}`, `/category/{slug}`, `/search` | Public | Browsing and homepage CMS (Blade pages) |
+| `/cart`, `/checkout`, `/api/cart/*`, `/api/coupons/validate`, `/api/checkout/*`, `/api/shipping/quote` | Public (rate limited, CSRF) | Cart, coupon preview, price preview, order placement |
+| `/orders/lookup`, `/track-order` | Public (rate limited) | Guest order lookup, courier tracking |
+| `/api/analytics/event` | Public | Meta events |
+| `/api/webhooks/courier/{code}` | Courier (signature/token verified, no CSRF) | Inbound status updates |
+| `/api/geography/*`, `/api/health`, `/sitemap.xml`, `/robots.txt` | Public | Division/district/upazila data, health, SEO |
 
-## 4. Pages (`frontend/src/app`)
+## 4. Pages (`laravel/resources/views`)
 
 ```mermaid
 flowchart LR
-    subgraph Store["Storefront"]
+    subgraph Store["Storefront (Blade)"]
         H["/"]
         PL["/products"]
         PD["/product/slug"]
@@ -92,24 +99,26 @@ flowchart LR
         TR["/track-order"]
         LK["/orders/lookup"]
         AU["/auth/login, /auth/register"]
-        ACC["/account: profile, addresses, orders"]
+        ACC["/account: profile, addresses, orders, wishlist"]
     end
-    subgraph Admin["/admin"]
-        DB["Dashboard"]
+    subgraph Admin["/admin (Blade)"]
+        DBD["Dashboard"]
         OR["Orders"]
         CU["Customers"]
         CATL["Catalogue: products, categories"]
         MK["Marketing: coupons"]
         CMS["Content: homepage, campaigns"]
         RE["Reports"]
-        SET["Settings: couriers, shipping"]
+        SET["Settings: couriers, shipping, Meta tracking"]
         MG["Managers, Audit logs"]
     end
 ```
 
 ## 5. Security boundaries
 
-- Secrets and the Supabase service-role key stay server-side only.
-- RBAC is enforced in Express middleware (never RLS, never the frontend).
-- Every external call lives in a service adapter; a provider failure never corrupts internal order state.
-- Sensitive endpoints are rate limited; uploads are validated; passwords are hashed.
+- Secrets (`.env`: DB credentials, `APP_KEY`, courier/Meta/risk keys, SMTP) stay on the server, outside the web root; never in views, `@js()`, `VITE_*` variables or compiled assets.
+- RBAC is enforced by guards, `can:` middleware, gates and policies (never only in Blade or Alpine.js).
+- CSRF on every web form and JSON write; only signed courier webhooks are exempt.
+- Every external call lives in a service class with timeouts; a provider failure never corrupts internal order state.
+- Sensitive routes are rate limited (database cache store); uploads are content-validated and re-encoded, payment proofs live on the private disk; passwords are hashed with bcrypt.
+- Daily `mysqldump` backup from cron, copied off the server.

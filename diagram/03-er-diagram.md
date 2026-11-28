@@ -1,7 +1,7 @@
 # 03 - Database ER Diagram
 
-Source: `backend/migrations/0001` to `0019` (PostgreSQL / Supabase). Only key columns are shown.
-Money columns are `numeric(12,2)`. Enum values are listed in section 6.
+Source: the final schema of `backend/migrations/0001` to `0028`, as mapped to **MySQL 8 / InnoDB / utf8mb4** in `.claude/implementation specs/23-laravel-mysql-conversion.md` §4 (the Laravel migrations reproduce it). Only key columns are shown.
+Types: `char36` = `char(36)` UUID, `varchar`/`text` strings, `tinyint` = boolean, `decimal` = `decimal(12,2)` money (never float), `datetime` = `datetime(6)` in UTC, `json` = MySQL `json`. Value sets are `varchar` + `CHECK` + a PHP backed enum; their values are listed in section 6.
 
 ## 1. Identity, RBAC and audit
 
@@ -11,59 +11,59 @@ erDiagram
     users ||--o{ users : "created_by"
     users ||--o{ user_permissions : "has"
     permissions ||--o{ user_permissions : "granted as"
-    users ||--o{ refresh_tokens : "sessions"
+    users ||--o{ sessions : "Laravel database sessions"
     users ||--o{ audit_logs : "actor_user_id"
 
     customers {
-        uuid id PK
-        account_type account_type "GUEST or REGISTERED"
-        text full_name
-        text phone_number UK "01[3-9]xxxxxxxx"
-        text email
-        text division
-        text district
-        text area_unit_name
-        text ward_unit_name
+        char36 id PK
+        varchar account_type "GUEST or REGISTERED"
+        varchar full_name
+        varchar phone_number UK "01[3-9]xxxxxxxx"
+        varchar email
+        varchar division
+        varchar district
+        varchar area_unit_name
+        varchar ward_unit_name
         text detailed_address
     }
     users {
-        uuid id PK
-        user_role role "ADMIN, MANAGER, CUSTOMER"
-        text user_identifier UK "admin and manager login"
-        text phone_number UK "customer login"
-        text password_hash
-        uuid customer_id FK
-        bool is_system_admin "only one allowed"
-        bool is_active
-        bool must_change_password
+        char36 id PK
+        varchar role "ADMIN, MANAGER, CUSTOMER"
+        varchar user_identifier UK "admin and manager login"
+        varchar phone_number UK "customer login"
+        varchar password_hash
+        char36 customer_id FK
+        tinyint is_system_admin "only one allowed"
+        tinyint is_active
+        tinyint must_change_password
     }
     permissions {
-        text key PK "e.g. order.confirm"
-        text label
-        permission_tier admin_tier
-        permission_tier manager_tier "YES, ASSIGNED, NO"
-        bool is_administrative
+        varchar key PK "e.g. order.confirm"
+        varchar label
+        varchar admin_tier
+        varchar manager_tier "YES, ASSIGNED, NO"
+        tinyint is_administrative
     }
     user_permissions {
-        uuid id PK
-        uuid user_id FK
-        text permission_key FK
-        uuid granted_by FK
+        char36 id PK
+        char36 user_id FK
+        varchar permission_key FK
+        char36 granted_by FK
     }
-    refresh_tokens {
-        uuid id PK
-        uuid user_id FK
-        uuid replaced_by FK "rotation chain"
+    sessions {
+        varchar id PK "Laravel session id"
+        char36 user_id FK "deleted on logout / revoke"
+        int last_activity
     }
     audit_logs {
-        uuid id PK
-        text entity_type
-        uuid entity_id
-        text action
-        jsonb previous_value
-        jsonb new_value
-        uuid actor_user_id FK
-        text actor_type "USER or SYSTEM"
+        char36 id PK
+        varchar entity_type
+        char36 entity_id
+        varchar action
+        json previous_value
+        json new_value
+        char36 actor_user_id FK
+        varchar actor_type "USER or SYSTEM"
     }
 ```
 
@@ -80,45 +80,45 @@ erDiagram
     product_attribute_values ||--o{ product_variant_values : "used in"
 
     categories {
-        uuid id PK
-        text name
-        text slug UK
-        uuid parent_id FK "one level of nesting"
-        product_status status
+        char36 id PK
+        varchar name
+        varchar slug UK
+        char36 parent_id FK "one level of nesting"
+        varchar status
     }
     products {
-        uuid id PK
-        uuid category_id FK
-        text name
-        text slug UK
-        text sku
-        product_status status "ACTIVE or INACTIVE"
+        char36 id PK
+        char36 category_id FK
+        varchar name
+        varchar slug UK
+        varchar sku
+        varchar status "ACTIVE or INACTIVE"
     }
     product_variants {
-        uuid id PK
-        uuid product_id FK
-        text sku
-        numeric price
+        char36 id PK
+        char36 product_id FK
+        varchar sku
+        decimal price
         int stock_quantity
     }
     product_attributes {
-        uuid id PK
-        text name
-        attribute_type type "SIZE, COLOUR, AGE_GROUP, OTHER"
+        char36 id PK
+        varchar name
+        varchar type "SIZE, COLOUR, AGE_GROUP, OTHER"
     }
     product_attribute_values {
-        uuid id PK
-        uuid attribute_id FK
-        text value
+        char36 id PK
+        char36 attribute_id FK
+        varchar value
     }
     product_variant_values {
-        uuid variant_id FK
-        uuid attribute_value_id FK
+        char36 variant_id FK
+        char36 attribute_value_id FK
     }
     product_images {
-        uuid id PK
-        uuid product_id FK
-        text storage_path "Supabase Storage"
+        char36 id PK
+        char36 product_id FK
+        varchar storage_path "public disk path"
     }
 ```
 
@@ -149,111 +149,111 @@ erDiagram
     users ||--o{ order_status_history : "actor"
 
     orders {
-        uuid id PK
-        text order_number UK
-        uuid customer_id FK
-        payment_method payment_method "BKASH or COD"
-        order_status order_status
-        payment_status payment_status
-        numeric subtotal
-        numeric discount_amount
-        numeric shipping_amount
-        numeric total_amount "= subtotal - discount + shipping"
-        text shipping_zone_code
-        uuid coupon_id FK
-        text coupon_code "snapshot"
-        text bkash_transaction_id UK
-        text idempotency_key UK "prevents duplicate orders"
-        text full_name "address snapshot"
-        text district "address snapshot"
+        char36 id PK
+        varchar order_number UK
+        char36 customer_id FK
+        varchar payment_method "BKASH or COD"
+        varchar order_status
+        varchar payment_status
+        decimal subtotal
+        decimal discount_amount
+        decimal shipping_amount
+        decimal total_amount "= subtotal - discount + shipping"
+        varchar shipping_zone_code
+        char36 coupon_id FK
+        varchar coupon_code "snapshot"
+        varchar bkash_transaction_id UK
+        varchar idempotency_key UK "prevents duplicate orders"
+        varchar full_name "address snapshot"
+        varchar district "address snapshot"
         text cancellation_reason
-        uuid cancelled_by FK
+        char36 cancelled_by FK
     }
     order_items {
-        uuid id PK
-        uuid order_id FK
-        uuid product_id FK
-        uuid product_variant_id FK
-        text product_name "snapshot"
-        numeric unit_price "snapshot"
+        char36 id PK
+        char36 order_id FK
+        char36 product_id FK
+        char36 product_variant_id FK
+        varchar product_name "snapshot"
+        decimal unit_price "snapshot"
         int quantity
-        numeric line_total
+        decimal line_total
     }
     shipments {
-        uuid id PK
-        uuid order_id FK,UK
-        shipment_status shipment_status
-        text courier FK
-        text courier_order_id
-        text tracking_url
-        numeric cod_amount
+        char36 id PK
+        char36 order_id FK,UK
+        varchar shipment_status
+        varchar courier FK
+        varchar courier_order_id
+        varchar tracking_url
+        decimal cod_amount
         text courier_error
         text return_reason
     }
     couriers {
-        text code PK "PATHAO, STEADFAST"
-        text adapter_key
-        bool is_enabled
-        bool supports_cancel
-        jsonb config
+        varchar code PK "PATHAO, STEADFAST"
+        varchar adapter_key
+        tinyint is_enabled
+        tinyint supports_cancel
+        json config
     }
     courier_requests {
-        uuid id PK
-        uuid shipment_id FK
-        text operation "CREATE, DETAILS, TRACK, CANCEL"
-        bool succeeded
+        char36 id PK
+        char36 shipment_id FK
+        varchar operation "CREATE, DETAILS, TRACK, CANCEL"
+        tinyint succeeded
         int http_status
     }
     shipment_sync_events {
-        uuid id PK
-        uuid shipment_id FK
+        char36 id PK
+        char36 shipment_id FK
     }
     order_status_history {
-        uuid id PK
-        uuid order_id FK
-        text status_field "order, payment or shipment"
-        text previous_status
-        text new_status
-        uuid actor_user_id FK
+        char36 id PK
+        char36 order_id FK
+        varchar status_field "order, payment or shipment"
+        varchar previous_status
+        varchar new_status
+        char36 actor_user_id FK
     }
     coupons {
-        uuid id PK
-        text code UK "case-insensitive"
-        discount_type discount_type
-        numeric discount_value
-        numeric minimum_order_amount
-        timestamptz starts_at
-        timestamptz expires_at
+        char36 id PK
+        varchar code UK "case-insensitive"
+        varchar discount_type
+        decimal discount_value
+        decimal minimum_order_amount
+        datetime starts_at
+        datetime expires_at
         int usage_limit
         int usage_count
         int per_customer_limit
-        customer_eligibility customer_eligibility
-        product_eligibility product_eligibility
-        coupon_status status
+        varchar customer_eligibility
+        varchar product_eligibility
+        varchar status
     }
     coupon_usages {
-        uuid id PK
-        uuid coupon_id FK
-        uuid order_id FK,UK
-        uuid customer_id FK
-        numeric discount_amount
+        char36 id PK
+        char36 coupon_id FK
+        char36 order_id FK,UK
+        char36 customer_id FK
+        decimal discount_amount
     }
     customer_risk_checks {
-        uuid id PK
-        uuid customer_id FK
-        uuid order_id FK,UK
-        text provider "BD Courier"
+        char36 id PK
+        char36 customer_id FK
+        char36 order_id FK,UK
+        varchar provider "BD Courier"
         int risk_score
-        text risk_level
+        varchar risk_level
         int total_orders
         int returned_orders
-        uuid checked_by FK
+        char36 checked_by FK
     }
     meta_event_log {
-        uuid id PK
-        uuid order_id FK
-        text event_id "dedupe key"
-        text event_name
+        char36 id PK
+        char36 order_id FK
+        varchar event_id "dedupe key"
+        varchar event_name
     }
 ```
 
@@ -269,42 +269,42 @@ erDiagram
     courier_location_mappings }o--|| couriers : "Pathao and Steadfast city and zone ids"
 
     shipping_zones {
-        uuid id PK
-        text code UK "INSIDE_DHAKA, DHAKA_SUBURB, OUTSIDE_DHAKA"
-        bool is_default "exactly one"
+        char36 id PK
+        varchar code UK "INSIDE_DHAKA, DHAKA_SUBURB, OUTSIDE_DHAKA"
+        tinyint is_default "exactly one"
     }
     shipping_zone_districts {
-        uuid zone_id FK
-        text district
-        bool metro_only
+        char36 zone_id FK
+        varchar district
+        tinyint metro_only
     }
     shipping_rates {
-        uuid id PK
-        uuid zone_id FK
-        text strategy "FLAT, FREE, FREE_OVER_THRESHOLD"
-        numeric flat_amount
-        numeric free_over_amount
-        timestamptz effective_from "history kept"
+        char36 id PK
+        char36 zone_id FK
+        varchar strategy "FLAT, FREE, FREE_OVER_THRESHOLD"
+        decimal flat_amount
+        decimal free_over_amount
+        datetime effective_from "history kept"
     }
     shipping_unmatched_districts {
-        text district_key PK
+        varchar district_key PK
         int occurrences
     }
     geo_divisions {
-        uuid id PK
-        text name
+        char36 id PK
+        varchar name
     }
     geo_districts {
-        uuid id PK
-        text name
+        char36 id PK
+        varchar name
     }
     geo_upazilas {
-        uuid id PK
-        text name
+        char36 id PK
+        varchar name
     }
     courier_location_mappings {
-        geo_level level "DIVISION, DISTRICT, UPAZILA"
-        text courier_code
+        varchar level "DIVISION, DISTRICT, UPAZILA"
+        varchar courier_code
     }
 ```
 
@@ -324,27 +324,27 @@ erDiagram
     users ||--o{ report_exports : "requested_by"
 
     campaigns {
-        uuid id PK
-        cms_status status "DRAFT, ACTIVE, DISABLED"
+        char36 id PK
+        varchar status "DRAFT, ACTIVE, DISABLED"
     }
     homepage_sections {
-        uuid id PK
-        section_type type
-        cms_status status
-        uuid campaign_id FK
+        char36 id PK
+        varchar type
+        varchar status
+        char36 campaign_id FK
     }
     report_daily_sales {
         date day "Dhaka day rollup"
     }
     report_exports {
-        uuid id PK
-        uuid requested_by FK
+        char36 id PK
+        char36 requested_by FK
     }
 ```
 
-## 6. Enums
+## 6. Value sets (varchar + CHECK + PHP backed enum)
 
-| Enum | Values |
+| Value set | Values |
 | --- | --- |
 | `user_role` | ADMIN, MANAGER, CUSTOMER |
 | `account_type` | GUEST, REGISTERED |
@@ -365,4 +365,7 @@ erDiagram
 - `coupon_usages.order_id` unique: one coupon redemption per order.
 - `orders_total_composition_check`: `total = subtotal - discount + shipping`.
 - `order_items` stores name and price snapshots, so later catalogue edits never change past orders.
-- Only one `is_system_admin` user can exist (partial unique index).
+- Only one `is_system_admin` user can exist (unique index on the generated `system_admin_flag` column).
+- MySQL has no partial unique indexes: one primary image per product, one default shipping zone, one active cart per customer, one live one-time code, applied sync events and Purchase-once-per-pixel all use a stored generated column (`NULL` when the rule does not apply) plus a `UNIQUE` key (spec 23 §4.2).
+- `shipments.status_sequence` is a stored generated column computed from `shipment_status` (no trigger).
+- Status columns on `orders`/`shipments` are written only by `OrderStateMachine`, enforced by a `BEFORE UPDATE` trigger (or the application fallback where the host forbids triggers, spec 12).

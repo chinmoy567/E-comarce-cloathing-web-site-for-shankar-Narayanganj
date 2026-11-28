@@ -1,7 +1,6 @@
 # 05 - Courier and Shipment Sequences
 
-Source: `backend/src/services/shipment.service.ts`, `shipmentSync.service.ts`, `courierSync.service.ts`,
-`courier/*`, `controllers/courierWebhook.controller.ts`, `04-courier-shipment.md`.
+Source: `laravel/app/Services/Courier/` (`ShipmentService`, `ShipmentSyncService`, `CourierService`, adapters), `Webhooks\CourierWebhookController`, the `courier:poll` command, `04-courier-shipment.md` (reference: `backend/src/services/shipment.service.ts`, `shipmentSync.service.ts`, `courierSync.service.ts`, `courier/*`).
 
 Design rules:
 - One creation path serves create, retry and change-courier, so their guards cannot diverge.
@@ -14,13 +13,13 @@ Design rules:
 
 ```mermaid
 flowchart LR
-    SS["shipment.service<br/>courierSync.service"] --> CS["courierService"]
+    SS["ShipmentService<br/>ShipmentSyncService"] --> CS["CourierService"]
     CS --> REG["registry<br/>adapter_key lookup"]
     REG --> P["pathao.adapter<br/>built, sandbox verified"]
     REG --> S["steadfast adapter<br/>not built yet"]
     P --> PA["Pathao API"]
     S --> SA["Steadfast API"]
-    CS --> LOC["courierLocation.service<br/>district, upazila to courier city and zone ids"]
+    CS --> LOC["CourierLocationService<br/>district, upazila to courier city and zone ids"]
     CS --> LOG[("courier_requests<br/>call log, no secrets")]
 ```
 
@@ -29,9 +28,9 @@ flowchart LR
 ```mermaid
 sequenceDiagram
     actor A as Admin or Manager
-    participant API as Express API
-    participant SH as shipment.service
-    participant DB as PostgreSQL
+    participant API as Laravel app
+    participant SH as ShipmentService
+    participant DB as MySQL
     participant CR as Courier adapter
     participant EXT as Pathao or Steadfast
 
@@ -71,10 +70,10 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant EXT as Courier
-    participant WH as POST /api/webhooks/courier/code
+    participant WH as POST /api/webhooks/courier/{code}
     participant JOB as pollCourierStatus script
     participant SY as applyCourierStatusUpdate
-    participant DB as PostgreSQL
+    participant DB as MySQL
 
     EXT->>WH: status webhook
     WH->>WH: Rate limit, verify signature on raw body
@@ -93,7 +92,7 @@ sequenceDiagram
         SY->>DB: order PROCESSING to RETURNED and restore stock
     end
     SY->>DB: shipment_sync_events and order_status_history
-    Note over SY,DB: If the order cascade fails, a savepoint rolls the shipment change back too.
+    Note over SY,DB: If the order cascade fails, the enclosing DB::transaction rolls the shipment change back too.
 ```
 
 Replayed or duplicated updates change nothing. An update needing `CREATED -> SHIPPED` is recorded as
@@ -105,12 +104,12 @@ Replayed or duplicated updates change nothing. An update needing `CREATED -> SHI
 sequenceDiagram
     actor C as Customer or Guest
     participant FE as /track-order
-    participant API as Express API
-    participant SY as courierSync.service
+    participant API as Laravel app
+    participant SY as ShipmentSyncService
     participant EXT as Courier
 
     C->>FE: Enter courier tracking id
-    FE->>API: POST /api/track-order (rate limited)
+    FE->>API: POST /track-order (rate limited, form post)
     API->>SY: refreshShipmentFromCourier
     Note over SY: One caller per cache window refreshes, others get the cached snapshot
     SY->>EXT: Fetch latest events
