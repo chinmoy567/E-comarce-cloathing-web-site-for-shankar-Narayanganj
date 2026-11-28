@@ -69,6 +69,29 @@ describe('emitPurchaseForOrder', () => {
     expect(ctx.valueAmount).toBe(850);
   });
 
+  it('builds content fields with purchaseContentsOf, the same helper the browser copy is fed from (§6.4)', async () => {
+    listByOrderId.mockResolvedValue([
+      { product_id: 'p1', product_variant_id: 'v1', quantity: 2, unitPrice: 500 },
+      { product_id: 'p2', product_variant_id: null, quantity: 1, unitPrice: 300 },
+    ]);
+    const { emitPurchaseForOrder, purchaseContentsOf } = await import('../../src/services/analytics/purchaseEvent.js');
+    emitPurchaseForOrder('order-1');
+    await settle();
+
+    const [payload] = sendMetaCapiEvent.mock.calls[0] as unknown as [Record<string, unknown>];
+    const expected = {
+      content_type: 'product',
+      content_ids: ['v1', 'p2'],
+      contents: [
+        { id: 'v1', quantity: 2, item_price: 500 },
+        { id: 'p2', quantity: 1, item_price: 300 },
+      ],
+      num_items: 3,
+    };
+    expect(purchaseContentsOf(await listByOrderId.mock.results[0]!.value)).toEqual(expected);
+    expect(payload).toMatchObject(expected);
+  });
+
   it('hashes customer identifiers and never leaks the bKash Transaction ID (§6.5, §6.6)', async () => {
     const { emitPurchaseForOrder } = await import('../../src/services/analytics/purchaseEvent.js');
     emitPurchaseForOrder('order-1');

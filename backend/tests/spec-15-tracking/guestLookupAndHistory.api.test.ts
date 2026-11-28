@@ -18,7 +18,7 @@ const GENERIC = 'We could not find an order matching those details.';
 
 const GUEST_KEYS = [
   'amounts', 'appliedCouponCode', 'deliveryAddressSummary', 'found', 'items', 'orderNumber', 'orderStatus', 'paymentMethod',
-  'paymentResubmissionAllowed', 'paymentStatus', 'placedAt', 'purchaseEventId', 'shipment', 'shipmentStatus', 'statusHistory',
+  'paymentResubmissionAllowed', 'paymentStatus', 'placedAt', 'purchaseContents', 'purchaseEventId', 'shipment', 'shipmentStatus', 'statusHistory',
 ];
 
 describe.skipIf(!TEST_DATABASE_URL)('guest lookup and order history (spec 15)', () => {
@@ -113,6 +113,9 @@ describe.skipIf(!TEST_DATABASE_URL)('guest lookup and order history (spec 15)', 
       const res = await lookup(o.orderNumber, '01770000001');
       expect(res.status).toBe(200);
       expect(Object.keys(res.body.data).sort()).toEqual(GUEST_KEYS);
+      // No Purchase yet for an unconfirmed order, so no browser Purchase content either.
+      expect(res.body.data.purchaseEventId).toBeNull();
+      expect(res.body.data.purchaseContents).toBeNull();
       expect(res.body.data).toMatchObject({
         found: true,
         orderNumber: o.orderNumber,

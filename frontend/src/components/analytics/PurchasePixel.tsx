@@ -20,25 +20,28 @@ function readFired(): string[] {
  * Opportunistic Pixel copy of Purchase (spec 18). Confirmation happens in the back-office, so
  * the CAPI copy is authoritative; this fires once per browser when the customer later views
  * an order the backend reports as confirmed. It reuses the backend's deterministic
- * `purchaseEventId` so Meta deduplicates, and `amounts.totalAmount` verbatim — no browser maths.
+ * `purchaseEventId`, `purchaseContents` and `amounts.totalAmount` verbatim — no browser maths —
+ * so the two copies match and Meta deduplicates them.
  * Renders nothing; does nothing without a `purchaseEventId`.
  */
-export function PurchasePixel({ order }: { order: Pick<CustomerOrderView, 'purchaseEventId' | 'amounts' | 'items'> }): null {
+export function PurchasePixel({ order }: { order: Pick<CustomerOrderView, 'purchaseEventId' | 'purchaseContents' | 'amounts'> }): null {
   const eventId = order.purchaseEventId;
   const total = order.amounts.totalAmount;
-  const units = order.items.reduce((n, i) => n + i.quantity, 0);
+  const contents = order.purchaseContents ?? null;
 
   useEffect(() => {
     if (!eventId) return;
     const fired = readFired();
     if (fired.includes(eventId)) return;
-    firePixelPurchase({ eventId, value: total, numItems: units });
+    firePixelPurchase({ eventId, value: total, contents });
     try {
       window.localStorage.setItem(FIRED_KEY, JSON.stringify([...fired, eventId].slice(-50)));
     } catch {
       // Storage may be unavailable; the id still deduplicates on Meta's side.
     }
-  }, [eventId, total, units]);
+    // Fires once per order id; contents are fixed once the order is confirmed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId, total]);
 
   return null;
 }

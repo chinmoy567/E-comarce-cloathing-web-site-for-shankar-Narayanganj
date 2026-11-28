@@ -1,6 +1,7 @@
 'use client';
 
 import { CURRENCY, META_EVENTS, MetaEventName, MetaEventPayload, newEventId } from '@shared/analytics';
+import type { PurchaseContents } from '@/lib/account';
 
 /**
  * Single client analytics module (08-analytics-meta §6.9): one call produces both the
@@ -95,26 +96,23 @@ export function track(eventName: ClientEventName, payload: Partial<MetaEventPayl
 
 /**
  * Pixel-only Purchase for the opportunistic browser copy (spec 18). Reuses the backend's
- * deterministic purchaseEventId so Meta deduplicates against the server-sent CAPI copy.
+ * deterministic purchaseEventId, value and content fields verbatim, so this copy matches the
+ * server-sent CAPI copy field for field and Meta deduplicates the pair (§6.4).
  * Never posts to the backend and is not reachable through `track()`.
  */
 export function firePixelPurchase(input: {
   eventId: string;
   value: number;
-  numItems?: number;
+  contents: PurchaseContents | null;
 }): void {
   try {
-    pixelCall(
-      'track',
-      META_EVENTS.PURCHASE,
-      {
-        value: input.value,
-        currency: CURRENCY,
-        content_type: 'product',
-        num_items: input.numItems,
-      },
-      { eventID: input.eventId },
-    );
+    const params: Record<string, unknown> = { value: input.value, currency: CURRENCY, content_type: 'product' };
+    if (input.contents) {
+      params.content_ids = input.contents.content_ids.slice(0, MAX_CONTENT_IDS);
+      params.contents = input.contents.contents.slice(0, MAX_CONTENT_IDS);
+      params.num_items = input.contents.num_items;
+    }
+    pixelCall('track', META_EVENTS.PURCHASE, params, { eventID: input.eventId });
   } catch {
     // ignore
   }

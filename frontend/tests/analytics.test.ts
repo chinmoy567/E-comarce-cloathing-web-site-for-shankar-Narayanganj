@@ -58,11 +58,31 @@ describe('track()', () => {
 describe('firePixelPurchase()', () => {
   it('fires the Pixel with the supplied deterministic id and never posts to the backend', async () => {
     const { firePixelPurchase } = await import('../src/lib/analytics');
-    firePixelPurchase({ eventId: 'purchase:FB-1', value: 850, numItems: 2 });
+    const contents = {
+      content_type: 'product' as const,
+      content_ids: ['v1'],
+      contents: [{ id: 'v1', quantity: 2, item_price: 500 }],
+      num_items: 2,
+    };
+    firePixelPurchase({ eventId: 'purchase:FB-1', value: 850, contents });
     expect(firstCall()[1]).toBe('Purchase');
     expect((firstCall()[3] as { eventID: string }).eventID).toBe('purchase:FB-1');
-    expect(firstCall()[2]).toMatchObject({ value: 850, currency: 'BDT' });
+    // Same content fields as the server copy, so Meta deduplicates the pair (§6.4).
+    expect(firstCall()[2]).toEqual({
+      value: 850,
+      currency: 'BDT',
+      content_type: 'product',
+      content_ids: ['v1'],
+      contents: [{ id: 'v1', quantity: 2, item_price: 500 }],
+      num_items: 2,
+    });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('still fires value and currency when the backend sent no contents', async () => {
+    const { firePixelPurchase } = await import('../src/lib/analytics');
+    firePixelPurchase({ eventId: 'purchase:FB-2', value: 400, contents: null });
+    expect(firstCall()[2]).toEqual({ value: 400, currency: 'BDT', content_type: 'product' });
   });
 });
 

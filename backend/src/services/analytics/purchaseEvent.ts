@@ -23,6 +23,35 @@ export function purchaseEventIdFor(orderNumber: string): string {
   return `purchase:${orderNumber}`;
 }
 
+/** The Purchase content fields, shared by the CAPI copy and the browser Pixel copy. */
+export type PurchaseContents = {
+  content_type: 'product';
+  content_ids: string[];
+  contents: { id: string; quantity: number; item_price: number }[];
+  num_items: number;
+};
+
+/**
+ * Builds the Purchase content fields from stored order lines. The CAPI copy and the order
+ * view (which feeds the browser Pixel copy) both use this, so the two copies Meta receives
+ * carry identical content and deduplicate on event_id + event_name (§6.4). The ids are the
+ * public catalogue variant/product ids the storefront already uses in ViewContent/AddToCart.
+ */
+export function purchaseContentsOf(
+  items: { product_id: string; product_variant_id: string | null; quantity: number; unitPrice: number }[],
+): PurchaseContents {
+  return {
+    content_type: 'product',
+    content_ids: items.map((i) => i.product_variant_id ?? i.product_id),
+    contents: items.map((i) => ({
+      id: i.product_variant_id ?? i.product_id,
+      quantity: i.quantity,
+      item_price: i.unitPrice,
+    })),
+    num_items: items.reduce((sum, i) => sum + i.quantity, 0),
+  };
+}
+
 export function emitPurchaseForOrder(orderId: string): void {
   void (async () => {
     try {
@@ -52,14 +81,7 @@ export function emitPurchaseForOrder(orderId: string): void {
         event_id: purchaseEventIdFor(order.order_number),
         event_time: Math.floor(Date.now() / 1000),
         event_source_url: getEnv().PUBLIC_SITE_URL,
-        content_type: 'product',
-        content_ids: items.map((i) => i.product_variant_id ?? i.product_id),
-        contents: items.map((i) => ({
-          id: i.product_variant_id ?? i.product_id,
-          quantity: i.quantity,
-          item_price: i.unitPrice,
-        })),
-        num_items: items.reduce((sum, i) => sum + i.quantity, 0),
+        ...purchaseContentsOf(items),
         value: order.total_amount,
         currency: CURRENCY,
       };

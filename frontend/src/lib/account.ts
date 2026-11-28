@@ -126,6 +126,15 @@ export type CustomerOrderView = {
   statusHistory: StatusEvent[];
   /** Deterministic Meta Purchase event_id; null until the order has reached CONFIRMED (spec 18). */
   purchaseEventId: string | null;
+  /** Purchase content fields built by the backend, identical to its CAPI copy; null whenever purchaseEventId is. */
+  purchaseContents: PurchaseContents | null;
+};
+
+export type PurchaseContents = {
+  content_type: 'product';
+  content_ids: string[];
+  contents: { id: string; quantity: number; item_price: number }[];
+  num_items: number;
 };
 
 export type GuestOrderLookupResponse = ({ found: true } & CustomerOrderView) | { found: false; message: string };

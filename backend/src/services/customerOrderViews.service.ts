@@ -13,7 +13,7 @@ import { NotFoundError } from '../lib/errors.js';
 import { normalizeBdPhone } from '../lib/phone.js';
 import { withTransaction } from '../lib/transaction.js';
 import * as analyticsRepository from '../repositories/analytics.repository.js';
-import { purchaseEventIdFor } from './analytics/purchaseEvent.js';
+import { purchaseContentsOf, purchaseEventIdFor, type PurchaseContents } from './analytics/purchaseEvent.js';
 import * as couriersRepository from '../repositories/couriers.repository.js';
 import * as orderItemsRepository from '../repositories/orderItems.repository.js';
 import * as orderStatusHistoryRepository from '../repositories/orderStatusHistory.repository.js';
@@ -77,8 +77,11 @@ function deliveryAddressSummaryOf(order: Order): string {
   return [order.area_unit_name, order.district, order.division].filter((p): p is string => !!p).join(', ');
 }
 
-async function loadItems(orderId: string) {
-  const items = await withTransaction((client) => orderItemsRepository.listByOrderId(client, orderId));
+async function loadRawItems(orderId: string) {
+  return withTransaction((client) => orderItemsRepository.listByOrderId(client, orderId));
+}
+
+function projectItems(items: Awaited<ReturnType<typeof loadRawItems>>) {
   return items.map((item) => ({
     productName: item.product_name,
     variantLabel: item.variant_description ?? '',
@@ -145,13 +148,15 @@ export type GuestOrderView = {
   paymentMethod: PaymentMethod;
   amounts: ReturnType<typeof amountsOf>;
   appliedCouponCode: string | null;
-  items: Awaited<ReturnType<typeof loadItems>>;
+  items: ReturnType<typeof projectItems>;
   deliveryAddressSummary: string;
   shipment: ShipmentBlock | null;
   paymentResubmissionAllowed: boolean;
   statusHistory: CustomerStatusEvent[];
   /** Deterministic Meta Purchase event_id (spec 18); null until the order has reached CONFIRMED and again once it is cancelled/returned. */
   purchaseEventId: string | null;
+  /** Content fields for the browser Purchase copy, identical to the CAPI copy; null whenever purchaseEventId is. */
+  purchaseContents: PurchaseContents | null;
 };
 
 /**
@@ -168,6 +173,8 @@ export async function purchaseEventIdForView(order: Order): Promise<string | nul
 
 async function toGuestOrderView(order: Order): Promise<GuestOrderView> {
   const shipment = await shipmentsRepository.getShipmentByOrderId(order.id);
+  const rawItems = await loadRawItems(order.id);
+  const purchaseEventId = await purchaseEventIdForView(order);
   return {
     orderNumber: order.order_number,
     placedAt: order.created_at.toISOString(),
@@ -177,12 +184,13 @@ async function toGuestOrderView(order: Order): Promise<GuestOrderView> {
     paymentMethod: order.payment_method,
     amounts: amountsOf(order),
     appliedCouponCode: order.coupon_code,
-    items: await loadItems(order.id),
+    items: projectItems(rawItems),
     deliveryAddressSummary: deliveryAddressSummaryOf(order),
     shipment: await shipmentBlockOf(shipment),
     paymentResubmissionAllowed: paymentResubmissionAllowed(order),
     statusHistory: await loadStatusHistory(order.id),
-    purchaseEventId: await purchaseEventIdForView(order),
+    purchaseEventId,
+    purchaseContents: purchaseEventId ? purchaseContentsOf(rawItems) : null,
   };
 }
 
