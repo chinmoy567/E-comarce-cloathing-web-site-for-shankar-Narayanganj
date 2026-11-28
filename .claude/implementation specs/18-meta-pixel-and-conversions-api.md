@@ -2,11 +2,11 @@
 
 ## Goal
 
-After this slice the seven tracked events flow to Meta through both channels — the Pixel in the Next.js frontend and the Conversions API from the Express backend — sharing one `event_id` per logical occurrence so Meta deduplicates them. `Purchase` fires exactly once per order, on the transition into `CONFIRMED` and nowhere else, carrying the coupon-discounted final total. Customer identifiers are hashed before they leave the platform, payment proof and secrets never leave at all, and a Meta outage can never block, delay, or roll back a customer action.
+After this slice the seven tracked events flow to Meta through both channels — the Pixel in the customer's browser (loaded by the Blade layout) and the Conversions API from the Laravel application — sharing one `event_id` per logical occurrence so Meta deduplicates them. `Purchase` fires exactly once per order, on the transition into `CONFIRMED` and nowhere else, carrying the coupon-discounted final total. Customer identifiers are hashed before they leave the platform, payment proof and secrets never leave at all, and a Meta outage can never block, delay, or roll back a customer action.
 
 ## Requirement references
 
-- `08-analytics-meta.md` §6.1 — both Meta Pixel (client-side, Next.js) and Conversions API (server-side, Express); both channels send the same event set so data is not lost to browser tracking prevention, while the backend copy carries authoritative order data.
+- `08-analytics-meta.md` §6.1 — both Meta Pixel (client-side, loaded by the Blade layout) and Conversions API (server-side, Laravel); both channels send the same event set so data is not lost to browser tracking prevention, while the backend copy carries authoritative order data.
 - `08-analytics-meta.md` §6.2 — the tracked events: `PageView`, `ViewContent`, `Search`, `AddToCart`, `InitiateCheckout`, `AddPaymentInfo`, `Purchase`.
 - `08-analytics-meta.md` §6.3 — **`Purchase` must not fire at order submission**; it fires when the order transitions to `CONFIRMED` (after bKash verification, or after COD confirmation); **the order-status transition handler that moves an order to `CONFIRMED` is the single place responsible for triggering it**, on both channels; exactly once, only on the write that actually sets `orderStatus` to `CONFIRMED` — never on a "payment verified" state that has not also set the order status; **no reversal or refund event** is sent if the order is later cancelled or returned.
 - `08-analytics-meta.md` §6.4 — every event sent to both channels must carry the **same `event_id`**, generated once per logical event occurrence and shared between the Pixel call and the corresponding CAPI call; without it, events are double-counted.
@@ -24,7 +24,7 @@ After this slice the seven tracked events flow to Meta through both channels —
 ## Depends on
 
 - **01** — API conventions, env loading, logger.
-- **04** — `safeFetch`, the CSP (which must allow `connect.facebook.net`), limiters.
+- **04** — `SafeHttp`, the CSP (which must allow `connect.facebook.net`), limiters.
 - **07** — product pages and search (`ViewContent`, `Search`).
 - **09** — cart (`AddToCart`).
 - **11** — checkout (`InitiateCheckout`, `AddPaymentInfo`) and order totals.
@@ -52,22 +52,22 @@ After this slice the seven tracked events flow to Meta through both channels —
 
 ## Database changes
 
-Migration file: `backend/migrations/0018_meta_events.sql`
+Migration file: `database/migrations/2026_12_01_001600_create_meta_event_log_table.php` (the implemented schema adds `meta_pixels` and a per-pixel Purchase uniqueness — see spec 23 §4.2)
 
 ### `meta_event_log`
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `event_id` | `text` | NOT NULL | — | The shared deduplication id (§6.4) |
-| `event_name` | `text` | NOT NULL | — | One of the seven (§6.2) |
-| `order_id` | `uuid` | NULL | — | FK → `orders(id)` ON DELETE SET NULL; set for `Purchase` |
-| `channel` | `text` | NOT NULL | — | `CAPI` (the backend records only its own sends) |
-| `status` | `text` | NOT NULL | — | `SENT` \| `FAILED` \| `SKIPPED` |
-| `http_status` | `integer` | NULL | — | |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `event_id` | `varchar(255)` | NOT NULL | — | The shared deduplication id (§6.4) |
+| `event_name` | `varchar(255)` | NOT NULL | — | One of the seven (§6.2) |
+| `order_id` | `char(36)` | NULL | — | FK → `orders(id)` ON DELETE SET NULL; set for `Purchase` |
+| `channel` | `varchar(255)` | NOT NULL | — | `CAPI` (the backend records only its own sends) |
+| `status` | `varchar(16)` | NOT NULL | — | `SENT` \| `FAILED` \| `SKIPPED` |
+| `http_status` | `int` | NULL | — | |
 | `error_message` | `text` | NULL | — | Redacted |
-| `value_amount` | `numeric(12,2)` | NULL | — | For reconciliation against order totals |
-| `sent_at` | `timestamptz` | NOT NULL | `now()` | |
+| `value_amount` | `decimal(12,2)` | NULL | — | For reconciliation against order totals |
+| `sent_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
 
 - **`CREATE UNIQUE INDEX ON meta_event_log (event_name, order_id) WHERE event_name = 'Purchase' AND order_id IS NOT NULL;`** — a database-level guarantee that a second `Purchase` for the same order cannot be recorded, backing §6.3's "fires exactly once."
 - Index on `event_id`.
@@ -78,95 +78,85 @@ No event payload is stored. Payloads contain hashed customer identifiers and ord
 
 ### The shared event contract (§6.9)
 
-`shared/analytics/metaEvents.ts`, imported by **both** workspaces so names and shapes cannot drift:
+`App\Enums\MetaEvent` (PHP backed enum) plus a small `App\Support\MetaEventContract` class are the single source; the storefront layout exports the same names and currency to the browser as `window.FRABRILIKE_META` (`@js(MetaEvent::forBrowser())`), so names and shapes cannot drift between server and browser:
 
-```ts
-export const META_EVENTS = {
-  PAGE_VIEW: 'PageView',
-  VIEW_CONTENT: 'ViewContent',
-  SEARCH: 'Search',
-  ADD_TO_CART: 'AddToCart',
-  INITIATE_CHECKOUT: 'InitiateCheckout',
-  ADD_PAYMENT_INFO: 'AddPaymentInfo',
-  PURCHASE: 'Purchase',
-} as const;
+```php
+enum MetaEvent: string {
+    case PAGE_VIEW = 'PageView';
+    case VIEW_CONTENT = 'ViewContent';
+    case SEARCH = 'Search';
+    case ADD_TO_CART = 'AddToCart';
+    case INITIATE_CHECKOUT = 'InitiateCheckout';
+    case ADD_PAYMENT_INFO = 'AddPaymentInfo';
+    case PURCHASE = 'Purchase';
+}
 
-export const CURRENCY = 'BDT' as const;          // §6.5 — always BDT
-
-export type MetaContent = { id: string; quantity: number; item_price: number };
-
-export type MetaEventPayload = {
-  event_name: MetaEventName;
-  event_id: string;                               // §6.4 — shared by both channels
-  event_time: number;                             // unix seconds
-  content_type?: 'product';
-  content_ids?: string[];
-  contents?: MetaContent[];
-  content_name?: string;
-  content_category?: string;
-  search_string?: string;
-  num_items?: number;
-  value?: number;
-  currency?: typeof CURRENCY;
-};
-
-export function newEventId(): string;             // UUID v4 — one generator, both sides
+final class MetaEventContract {
+    public const CURRENCY = 'BDT';                 // §6.5 — always BDT
+    // Payload keys (array shape): event_name, event_id (§6.4 — shared by both channels),
+    // event_time (unix seconds), content_type ('product'), content_ids, contents
+    // ([{id, quantity, item_price}]), content_name, content_category, search_string,
+    // num_items, value, currency.
+    public static function newEventId(): string { return (string) Str::uuid(); }   // UUID v4 — same strategy as the browser's crypto.randomUUID()
+}
 ```
 
-§6.9 requires frontend and backend to "share a single source of truth for event names, parameter shapes, and `event_id` generation strategy," so this module is the only place any of the three is defined. Neither side hardcodes an event name string.
+§6.9 requires frontend and backend to "share a single source of truth for event names, parameter shapes, and `event_id` generation strategy," so the enum and contract class are the only place any of the three is defined (the browser receives them, it does not redefine them). Neither side hardcodes an event name string.
 
 ### The CAPI client
 
-`services/analytics/metaCapi.ts` — the only module holding `META_CAPI_ACCESS_TOKEN`.
+`App\Services\Meta\MetaCapiClient` — the only class that reads the CAPI access token (per pixel, decrypted from `meta_pixels` through Laravel's `encrypted` cast, or `META_CAPI_ACCESS_TOKEN` as the fallback).
 
-```ts
-sendEvent(payload: MetaEventPayload, user: MetaUserData, ctx: { orderId?: string }): Promise<void>;
+```php
+public function sendEvent(array $payload, MetaUserData $user, ?string $orderId = null): void;
 ```
 
-- Posts to the Graph API endpoint for the configured Pixel ID, through `safeFetch` with a short timeout (default 3 s).
+- Posts to the Graph API endpoint for the configured Pixel ID through `SafeHttp` with a short `timeout(3)`.
 - **Never throws to its caller.** Every failure is caught, logged with the `event_id`, and recorded as `FAILED` in `meta_event_log`. §6.8 requires that a Meta failure "never block, delay, fail, or roll back the underlying customer action."
-- **No automatic retry.** §6.8 permits logging but warns against retrying "in a way that risks duplicate order side-effects"; since a timeout may mean Meta accepted the event, a blind retry would double-count. One attempt, recorded.
+- **No automatic retry.** §6.8 permits logging but warns against retrying "in a way that risks duplicate order side-effects"; since a timeout may mean Meta accepted the event, a blind retry would double-count. One attempt, recorded. The queued job that calls it (`App\Jobs\SendMetaEvent`) sets `public $tries = 1;`, overriding the scheduler's global `--tries`, so the database queue never re-runs a send.
 - When `META_PIXEL_ID` or the access token is unset, the client records `SKIPPED` and returns — the platform runs fine without Meta configured.
 
 ### `MetaUserData` — hashing (§6.5, §6.6)
 
-```ts
-type MetaUserData = {
-  em?: string;    // SHA-256 of the lowercased, trimmed email
-  ph?: string;    // SHA-256 of the digits-only phone in international form
-  fn?: string;    // SHA-256 of the lowercased first name
-  ln?: string;    // SHA-256 of the lowercased last name
-  client_ip_address?: string;
-  client_user_agent?: string;
-  fbp?: string; fbc?: string;    // Meta's own browser cookies, forwarded as-is
-};
+```php
+final readonly class MetaUserData {
+    public function __construct(
+        public ?string $em = null,   // SHA-256 of the lowercased, trimmed email
+        public ?string $ph = null,   // SHA-256 of the digits-only phone in international form
+        public ?string $fn = null,   // SHA-256 of the lowercased first name
+        public ?string $ln = null,   // SHA-256 of the lowercased last name
+        public ?string $clientIpAddress = null,
+        public ?string $clientUserAgent = null,
+        public ?string $fbp = null, public ?string $fbc = null,   // Meta's own browser cookies, forwarded as-is
+    ) {}
+}
 ```
 
 Normalization follows Meta's documented rules (lowercase, trim, digits-only phone with country code) before hashing, because an unnormalized hash simply fails to match and silently degrades attribution. **No field is ever sent in plain text** (§6.5).
 
 §6.5 states this "applies the same way to guest orders… with no separate handling required because Purchase firing and event data both key off the order record, not off whether an account exists." The builder therefore reads the **order's** contact fields, never a session, so guest and registered orders produce identical shapes with one code path.
 
-**Never included, at any layer** (§6.6): passwords or hashes, OTPs, session or auth tokens, bKash Transaction IDs, payment screenshots or any proof reference. The `MetaUserData` type has no field capable of carrying them, and the payload builders read from an allowlisted projection of the order — so omission is structural, not a matter of remembering.
+**Never included, at any layer** (§6.6): passwords or hashes, OTPs, session or auth tokens, bKash Transaction IDs, payment screenshots or any proof reference. The `MetaUserData` class has no property capable of carrying them, and the payload builders read from an allowlisted projection of the order — so omission is structural, not a matter of remembering.
 
 ### The `Purchase` subscriber (§6.3)
 
-Subscribes to spec 12's `order.confirmed` domain event, which spec 12 emits **only** on the write that sets `order_status = 'CONFIRMED'` and **after** the transaction commits.
+Listens for spec 12's `App\Events\OrderConfirmed`, which spec 12 dispatches **only** on the write that sets `order_status = 'CONFIRMED'`, with `ShouldDispatchAfterCommit` so it is handled only **after** the transaction commits. The listener claims the `meta_event_log` row and dispatches `SendMetaEvent` onto the database queue (sent by the next cron-driven `queue:work` run, normally within a minute).
 
 ```text
-order.confirmed { orderId } →
+OrderConfirmed { orderId } →
   load the order (total, items, contact fields)
   event_id = 'purchase:' + orderId          // deterministic — see below
   insert meta_event_log (Purchase, orderId) // unique index rejects a second
-  → on conflict: skip, already sent
-  → otherwise: sendEvent(Purchase, …)
+  → duplicate key (MySQL 1062): skip, already claimed
+  → otherwise: dispatch SendMetaEvent(Purchase, …)  // $tries = 1
   return the event_id to the frontend for the Pixel copy
 ```
 
 Three properties this gives, each mapping to a PRD rule:
 
-- **Exactly once** (§6.3) — the unique index on `(event_name, order_id)` for `Purchase` makes a second send impossible even if the event were somehow emitted twice. Combined with spec 12's guarantee that `CONFIRMED` is reachable only once per order, the event fires once per order, period.
+- **Exactly once** (§6.3) — the unique index on the generated `purchase_once_key` column (Purchase + order + pixel, spec 23 §4.2) makes a second send impossible even if the event were somehow emitted twice. Combined with spec 12's guarantee that `CONFIRMED` is reachable only once per order, the event fires once per order, period.
 - **Only on the `CONFIRMED` write** (§6.3) — the subscriber is attached to the order transition alone. Verifying a payment (`PAID_VERIFIED`) emits nothing. §6.3 is explicit: "never on a 'payment verified' state that has not yet also set the order status to `CONFIRMED`," and whether the admin performs one combined action or two sequential ones (spec 13 implements two), `Purchase` fires exactly once because only the order write triggers it.
-- **Never blocks the order** (§6.8) — the subscriber runs post-commit; a throw inside it cannot roll back a confirmation. Spec 12 asserts this independently.
+- **Never blocks the order** (§6.8) — the listener runs post-commit and the send runs in a queued job; a throw inside either cannot roll back a confirmation. Spec 12 asserts this independently.
 
 **`event_id` for `Purchase` is deterministic** (`purchase:<orderId>`) rather than random. `Purchase` is server-initiated, and the Pixel copy must carry the same id (§6.4) even though the browser was not involved in the confirmation. A deterministic id lets any later Pixel firing — for instance, if the customer views their order and the page reports a newly-confirmed purchase — reuse the exact same value. Every other event is browser-initiated and uses a random `newEventId()` passed to the backend.
 
@@ -176,15 +166,14 @@ Three properties this gives, each mapping to a PRD rule:
 
 ### Server-side event ingestion
 
-`POST /api/analytics/event` — public, `rateLimit('publicCeiling')`, called by the frontend so that browser-initiated events reach CAPI with the **same** `event_id` the Pixel used (§6.4).
+`POST /api/analytics/event` — public (same-origin, `web` group so CSRF applies), `throttle:public-ceiling`, called by the browser so that browser-initiated events reach CAPI with the **same** `event_id` the Pixel used (§6.4).
 
-```ts
-type AnalyticsEventRequest = {
-  eventName: Exclude<MetaEventName, 'Purchase'>;   // Purchase is server-initiated only
-  eventId: string;                                  // generated by the client, shared with the Pixel
-  eventSourceUrl: string;
-  payload: { contentIds?: string[]; searchString?: string; /* ids and quantities only */ };
-};
+```text
+AnalyticsEventRequest (Form Request)
+  event_name   required|in:<every MetaEvent except Purchase>   — Purchase is server-initiated only
+  event_id     required|uuid                                    — generated by the browser, shared with the Pixel
+  event_source_url required|url
+  payload      array: content_ids?, contents? (ids and quantities only), search_string?
 ```
 
 The endpoint **recomputes every monetary value server-side** rather than accepting one. §8.31 requires `InitiateCheckout` and `AddPaymentInfo` to "reflect the current server-computed total at the time of firing… rather than a client-computed figure" (§8.16 forbids trusting client economics generally). The client sends ids and quantities; the server resolves the cart (spec 09) and computes the value. Rejecting `Purchase` here is what keeps the §6.3 timing rule unforgeable — a client cannot fire a purchase at submission time.
@@ -193,8 +182,9 @@ The endpoint **recomputes every monetary value server-side** rather than accepti
 
 Every call site wraps the send in a fire-and-forget that cannot affect the request:
 
-```ts
-void metaCapi.sendEvent(...).catch(() => {});   // already logged internally
+```php
+OrderConfirmed::dispatch($order->id);   // listener + queued job; nothing awaits Meta
+// browser-initiated events: the controller dispatches SendMetaEvent and returns 202 immediately
 ```
 
 No order, payment, cart, or checkout code path awaits a Meta call, and no such call participates in a database transaction.
@@ -202,9 +192,9 @@ No order, payment, cart, or checkout code path awaits a Meta call, and no such c
 ### Contract additions (decided — resolve the frontend gaps)
 
 - **Deterministic `Purchase` id uses the Order Number, not the internal id**: `event_id = 'purchase:' + order_number`. This replaces `'purchase:' + orderId` above, so the id can be returned to the customer without exposing an internal identifier, and the `meta_event_log` unique index is unchanged. Customer-facing order payloads (spec 15's guest lookup and customer detail) return `purchaseEventId` (non-null once the order has reached `CONFIRMED`).
-- **`AnalyticsEventRequest` is extended** (all optional, `.strict()`):
+- **`AnalyticsEventRequest` is extended** (all optional, unknown keys rejected):
 
-```ts
+```text
 payload: {
   contentIds?: string[];
   contents?: Array<{ id: string; quantity: number }>;   // ids and integer quantities only; a price/value key → 400
@@ -213,7 +203,7 @@ payload: {
 fbp?: string; fbc?: string;                              // forwarded from the browser's _fbp/_fbc cookies; ≤ 256 chars, Meta cookie format
 ```
 
-  The backend uses `fbp`/`fbc` in `user_data`; the API is a separate origin, so cookie reading on the server is not relied on.
+  The server uses `fbp`/`fbc` in `user_data`. Because the storefront and the API now share one origin, it reads the first-party `_fbp`/`_fbc` cookies directly (listed in `EncryptCookies::$except`, since Meta sets them unencrypted); the body fields remain accepted as a fallback.
 - **Checkout values**: the Pixel copy of `InitiateCheckout`/`AddPaymentInfo` takes `value` from `CheckoutPricing.totalAmount` (the response of `POST /api/checkout/validate`, defined in spec 21). The CAPI copy is still recomputed server-side. If no pricing response exists yet, the Pixel copy omits `value`/`currency`.
 - **CSP requirement for spec 04's policy**: `script-src https://connect.facebook.net`; `connect-src https://www.facebook.com`; `img-src https://www.facebook.com`. Without the last two the Pixel's beacon is silently blocked.
 
@@ -221,20 +211,20 @@ fbp?: string; fbc?: string;                              // forwarded from the b
 
 ### Pixel initialization (§6.1, §6.7)
 
-- `NEXT_PUBLIC_META_PIXEL_ID` — public by necessity, since the Pixel script needs it (§6.7 confirms the ID "is not secret and may be exposed to the frontend").
+- The Pixel ID(s) — public by necessity, since the Pixel script needs them (§6.7 confirms the ID "is not secret and may be exposed to the frontend"). Rendered into the page by `<x-meta-pixel>` from the enabled pixels (or `META_PIXEL_ID`).
 - The script loads from `connect.facebook.net`, which spec 04's CSP `script-src` already allows.
-- When the env var is unset, the Pixel is not loaded and the site works normally.
-- **The CAPI access token appears nowhere in the frontend** — not in any `NEXT_PUBLIC_*` var, not in any bundle (§6.7).
+- When no pixel is enabled or configured, the Pixel is not loaded and the site works normally.
+- **The CAPI access token appears nowhere in the browser** — not in any view, `@js()` payload, Vite env variable, or compiled asset (§6.7).
 
 ### The shared client utility (§6.9)
 
-`frontend/src/lib/analytics.ts` — one module, extending whatever analytics utility exists rather than creating a parallel system (§6.9):
+`resources/js/analytics.js` — one module, the only place browser analytics calls are made (§6.9):
 
-```ts
-track(eventName, payload) {
-  const eventId = newEventId();              // the shared generator
-  fbq('track', eventName, params, { eventID: eventId });   // Pixel copy
-  void postToBackend({ eventName, eventId, ... });          // CAPI copy, same id
+```js
+export function track(eventName, payload) {
+  const eventId = crypto.randomUUID();                       // same UUID v4 strategy as the server
+  window.fbq?.('track', eventName, params, { eventID: eventId });   // Pixel copy
+  postToServer({ eventName, eventId, ... });                 // CAPI copy, same id, fire-and-forget
 }
 ```
 
@@ -244,7 +234,7 @@ One call produces both copies with one `event_id` — §6.4's requirement satisf
 
 | Event | Where |
 | --- | --- |
-| `PageView` | Root layout, on every route change, including the homepage (§13.16) |
+| `PageView` | Storefront layout, on every page load, including the homepage (§13.16) |
 | `ViewContent` | Product detail page (spec 07) — and **only** there; the homepage fires no competing content-view event (§13.16) |
 | `Search` | Search results page (spec 07), with the query string |
 | `AddToCart` | Add-to-cart success in spec 09 |
@@ -262,125 +252,103 @@ The client sends content ids and quantities; monetary values come from the backe
 
 ### Frontend build detail
 
-This slice has **no pages and no visible UI**; its frontend is a loader, one helper, one placement table and a set of prohibitions. The bullets above stay as the summary. Everything here uses only the contract in **Backend work** (`shared/analytics/metaEvents.ts`, `POST /api/analytics/event`).
+This slice has **no pages and no visible UI**; its frontend is a loader, one helper, one placement table and a set of prohibitions. The bullets above stay as the summary. Everything here uses only the contract in **Backend work** (`App\Enums\MetaEvent`, `POST /api/analytics/event`).
 
 #### Surfaces and access
 
 | Surface | Where | Who | Failure |
 | --- | --- | --- | --- |
-| Pixel loader | `components/PixelInit.tsx` in `app/layout.tsx` (inside a `<Suspense>`, already present) | every storefront visitor | Silent. No Pixel ID → nothing loads. A blocked script (ad-blocker, tracking prevention) → the site is unaffected. |
-| Event helper | `lib/analytics.ts` (`track`, `initPixel`) | callers on storefront pages | Never throws, never awaited, never shows UI. |
-| `<TrackEvent />` | `components/TrackEvent.tsx` | server-rendered pages that need a one-shot event on mount | Same. |
-| Contract | `@shared/analytics` (`META_EVENTS`, `CURRENCY`, `newEventId`, `MetaEventPayload`, `MetaEventName`) | frontend and backend | — |
+| Pixel loader | `<x-meta-pixel>` (`resources/views/components/meta-pixel.blade.php`), included in `layouts/storefront.blade.php` only | every storefront visitor | Silent. No enabled pixel → nothing loads. A blocked script (ad-blocker, tracking prevention) → the site is unaffected. |
+| Event helper | `resources/js/analytics.js` (`track`, `initPixel`), bundled by Vite | callers on storefront pages (Alpine.js components and small inline `x-init` hooks) | Never throws, never awaited, never shows UI. |
+| One-shot page events | `<x-track-event name="ViewContent" :payload="...">` Blade component, which emits an `x-init` call to `track()` once on page load | server-rendered pages that need an event on load | Same. |
+| Contract | `App\Enums\MetaEvent` + `CURRENCY = 'BDT'`, exported to the browser by the layout as `window.FRABRILIKE_META = @js(MetaEvent::forBrowser())` | PHP and browser | — |
 
-No role or permission applies; there is no 403 because nothing here calls a protected endpoint. `POST /api/analytics/event` is public and rate-limited — a `429` or any failure is ignored.
+No role or permission applies; there is no 403 because nothing here calls a protected route. `POST /api/analytics/event` is public, same-origin, CSRF-protected and rate-limited — a `429` or any failure is ignored.
 
-#### Pixel loader (`components/PixelInit.tsx`, `lib/analytics.ts`)
+#### Pixel loader (`<x-meta-pixel>`)
 
-- **Config**: `NEXT_PUBLIC_META_PIXEL_ID` only. Unset or empty → `initPixel()` returns immediately and `fbq` is never defined, so every later Pixel call is a no-op and CAPI-only forwarding continues to the backend (which records `SKIPPED` if its own config is absent). No Meta access token exists in any frontend file or env var (§6.7; acceptance 16).
-- **Idempotent init**: `initPixel()` is guarded by a module-level flag **and** by the presence of `window.fbq`, so React StrictMode, hot reload and remounts never inject a second script or send a second `init`. The standard stub (`fbq.queue`, `fbq.loaded`, `fbq.version`) is created before the script is appended so calls made before the script loads are queued.
-- **Script**: `<script async src="https://connect.facebook.net/en_US/fbevents.js">`, the only third-party origin, matching spec 04's CSP allowlist (see gap 6).
-- **`PageView`**: fired by `PixelInit` through `track()` on **pathname changes only** (dependency `[pathname]`, not `searchParams`), once per navigation, guarded by a ref so StrictMode's double effect does not double-fire. It carries no `content_name` (a PageView has no content; the current code passes the pathname as `content_name`). It is **not fired under `/admin`** — back-office navigation must never reach Meta (the current `PixelInit` fires on every route, including `/admin`).
-- `PixelInit` renders nothing; it adds no layout, no consent banner (Open question 4), and no `<noscript>` tracking image.
+- **Config**: the enabled pixel IDs (from the Meta pixel manager / `META_PIXEL_ID`) rendered into the bootstrap snippet. No pixel → the component renders nothing, `fbq` is never defined, every later Pixel call is a no-op, and CAPI-only forwarding continues (the server records `SKIPPED` if its own config is absent). No Meta access token exists in any view, JS file or compiled asset (§6.7; acceptance 16).
+- **Idempotent init**: the bootstrap runs once per full page load (Blade pages are full loads, so there is no client-side router to re-run it); `initPixel()` is still guarded by `window.fbq` so a second include cannot inject a second script. The standard stub (`fbq.queue`, `fbq.loaded`, `fbq.version`) is created before the script is appended so calls made before the script loads are queued.
+- **Script**: `<script async src="https://connect.facebook.net/en_US/fbevents.js">`, the only third-party origin, matching spec 04's CSP; the inline bootstrap carries the request's CSP nonce.
+- **`PageView`**: fired once per page load through `track()`, with no `content_name`. It is **never** rendered under `/admin`, because the admin layout does not include `<x-meta-pixel>` — back-office navigation must never reach Meta.
+- The component adds no layout, no consent banner (Open question 4), and no `<noscript>` tracking image.
 
-#### Event helper (`lib/analytics.ts`)
+#### Event helper (`resources/js/analytics.js`)
 
-```ts
-track(eventName: Exclude<MetaEventName, 'Purchase'>, payload: Partial<MetaEventPayload>): void
+```js
+track(eventName, payload)   // eventName from window.FRABRILIKE_META.events, never 'Purchase'
 ```
 
-One call produces both copies with **one** `event_id` from the shared `newEventId()` (§6.4):
+One call produces both copies with **one** `event_id` (`crypto.randomUUID()`, the same UUID v4 strategy the server uses) (§6.4):
 
-1. If `window.fbq` exists: `fbq('track', eventName, params, { eventID })` where `params` is built from an **allowlist** of `MetaEventPayload` keys (`content_ids`, `contents`, `content_name`, `content_category`, `search_string`, `num_items`, `content_type`, `value`, `currency`) — an unlisted key is dropped, so a caller cannot leak an extra field.
-2. `POST {NEXT_PUBLIC_API_BASE_URL}/api/analytics/event` with `{ eventName, eventId, eventSourceUrl, payload: { contentIds, searchString } }`, `keepalive: true`, fire-and-forget; `contentIds` capped at 50, `searchString` at 200. **The body contains no `value`**: the endpoint rejects it with 400 and recomputes server-side (acceptance 13).
+1. If `window.fbq` exists: `fbq('track', eventName, params, { eventID })` where `params` is built from an **allowlist** of payload keys (`content_ids`, `contents`, `content_name`, `content_category`, `search_string`, `num_items`, `content_type`, `value`, `currency`) — an unlisted key is dropped, so a caller cannot leak an extra field.
+2. `fetch('/api/analytics/event', { method: 'POST', keepalive: true, headers: { 'X-CSRF-TOKEN': … } , body: { eventName, eventId, eventSourceUrl, payload: { contentIds, contents, searchString } } })`, fire-and-forget; `contentIds` capped at 50, `searchString` at 200. **The body contains no `value`**: the route rejects it with 400 and recomputes server-side (acceptance 13). `_fbp`/`_fbc` travel automatically as first-party cookies on the same origin.
 
-Rules: both calls are wrapped in `try/catch`; the function returns `void` and callers never `await` it; no analytics code runs inside a click handler's critical path before the user's action has been dispatched; failures are logged at most in development (the current code `console.error`s in production too — drop that); no retry (§6.8).
+Rules: both calls are wrapped in `try/catch`; the function returns `undefined` and callers never `await` it; no analytics code runs inside a click handler's critical path before the user's action has been dispatched; failures are logged at most in local development; no retry (§6.8).
 
-Event names come **only** from `META_EVENTS`. No string literal `'ViewContent'` etc. appears at a call site (acceptance 2).
-
-**Pixel-only `Purchase`** — a second, separate exported function, `firePixelPurchase({ eventId, value, currency, contents })`, exists solely for spec 18's opportunistic browser copy (below). It calls `fbq` only, **never** posts to the backend (the CAPI copy is server-initiated and the ingestion endpoint rejects `Purchase`), and is not reachable through `track()`.
+Event names come **only** from `window.FRABRILIKE_META.events` (generated from `MetaEvent`). No string literal `'ViewContent'` etc. appears at a call site (acceptance 2).
 
 #### Event placement
 
-| Event | Route / component | Trigger | Payload source |
+| Event | Where (Laravel) | When | Payload |
 | --- | --- | --- | --- |
-| `PageView` | `PixelInit` in the root layout | pathname change, storefront routes only | none |
-| `ViewContent` | product detail (`app/product/[slug]/page.tsx` via `<TrackEvent />`) | once on mount | product identifiers from the page's server data; `content_type: 'product'` |
-| `Search` | search results page | once per executed query | `search_string` and the result `content_ids` (capped) |
-| `AddToCart` | add-to-cart handler (spec 09) | **after** `POST /api/cart/items` succeeds | the added line's id and quantity; `value` only if the cart response supplies one |
-| `InitiateCheckout` | `components/checkout/CheckoutWizard.tsx` | once per visit when step 1 mounts with a non-empty cart (ref-guarded) | cart line ids, `num_items`; `value` only from a backend field |
-| `AddPaymentInfo` | `CheckoutWizard.tsx` | when the payment method is selected/submitted | line ids; **never** the bKash Transaction ID, screenshot, phone, or address |
-| `Purchase` | — | **never from a user action**; see below | — |
+| `PageView` | `<x-meta-pixel>` in the storefront layout | once per page load | none |
+| `ViewContent` | `storefront/product.blade.php` via `<x-track-event>` | once on load | product identifiers from the page's server data; `content_type: 'product'` |
+| `Search` | `storefront/search.blade.php` via `<x-track-event>` | once on load with a non-empty query | `search_string` (the escaped query) |
+| `AddToCart` | the add-to-cart Alpine.js handler (spec 09) | **after** `POST /api/cart/items` succeeds | the added line's id and quantity; `value` only if the cart response supplies one |
+| `InitiateCheckout` | the checkout Alpine.js component (spec 11) | once per page load when step 1 shows a non-empty cart | cart line ids, `num_items`; `value` from `CheckoutPricing.totalAmount` when available |
+| `AddPaymentInfo` | the checkout component | when the payment method is selected/submitted | line ids; **never** the bKash Transaction ID, screenshot, phone, or address |
+| `Purchase` (Pixel copy) | `<x-meta-purchase-pixel>` on the customer order detail and guest lookup result | see below | `purchaseEventId` and the server-supplied value |
 
-The homepage fires `PageView` only (§13.16). No event exists for coupon application, WhatsApp clicks, wishlist, track-order, login, or any back-office action; adding one violates the closed taxonomy (acceptance 20).
-
-**Opportunistic Pixel `Purchase`.** `components/analytics/PurchasePixel.tsx` (new) is mounted on the customer order detail and guest lookup result. When the order payload carries the backend's `purchaseEventId` (gap 1) and its confirmed value, and that id is not already in the browser's fired-set, it calls `firePixelPurchase` once with the **deterministic id and the backend's `amounts.totalAmount`/line data**, then records the id in `localStorage` (try/catch — storage may be unavailable). With no `purchaseEventId` it renders nothing. If the customer never returns the CAPI copy stands alone (Open question 3).
+**Opportunistic Pixel `Purchase`.** `<x-meta-purchase-pixel>` is rendered on the customer order detail and the guest lookup result. When the order payload carries a non-null `purchaseEventId` that this browser has not fired yet (a fired-set in `localStorage`, read and written inside `try/catch`), it fires the Pixel `Purchase` with that exact id and the server-provided `value`/`currency`, so Meta deduplicates it against the CAPI copy (§6.4). It never posts to `/api/analytics/event` (which rejects `Purchase`).
 
 #### Data: where values come from
 
-The browser sends identifiers and quantities. Any `value` that reaches the Pixel must be a field **copied verbatim from a backend response** (the cart's `merchandiseSubtotal`, a server checkout total, an order's `amounts.totalAmount`) — never a sum, product, discount or rounding performed in the browser. If no backend figure is available at that moment, the Pixel copy omits `value` and `currency` rather than carrying a computed one (gap 2). Currency, when sent, is `CURRENCY` (`'BDT'`) from the shared module.
+Every monetary value on the Pixel side comes from a server response or server-rendered data (`CheckoutPricing.totalAmount`, the order payload's total). The browser never sums prices for analytics.
 
 #### States
 
-Not applicable as UI: there is no loading, empty, error or success presentation, no disabled state, and no double-click surface. The equivalents are internal: *config missing* → no-op; *script blocked* → `fbq` stays the stub, nothing breaks; *backend failure* → ignored; *duplicate call* → init guard and per-mount refs ensure one `PageView`, one `InitiateCheckout`, one `ViewContent` per occurrence.
+Not applicable — no UI. Failures are silent by design (§6.8).
 
 #### Forms, responsive and accessibility
 
-No forms. No visible element is added, so no layout, touch-target or contrast impact; the loader must not shift layout, add focusable elements, or add `<noscript>` content.
+Not applicable — no forms or visible elements.
 
 #### What the frontend must NOT do
 
-- **Compute any value**: no `subtotal − discount`, no sum of `unitPrice × quantity`, no shipping addition for any Pixel or CAPI payload (`frontend` §2; spec 18's "Frontend never computes a value").
-- Fire `Purchase` at order submission, on payment verification, or from any click; call `track()` with `Purchase` (the type forbids it) or post it to the ingestion endpoint.
-- Hardcode an event-name string, build a second analytics module, or generate an `event_id` anywhere but `newEventId()` — and always use the **same** id for the Pixel and the backend copy of one occurrence.
-- Send passwords, OTPs, session/auth tokens, bKash Transaction IDs, payment screenshots or proof, or any plain-text email/phone/name (hashing is the backend's job; the frontend sends none of these at all).
+- Put the CAPI access token, or any Meta secret, in a view, `@js()` payload, Vite env variable or compiled asset.
+- Send passwords, OTPs, session tokens, bKash Transaction IDs, payment screenshots or proof, or any plain-text email/phone/name (hashing is the server's job; the browser sends none of it).
 - `await` an analytics call, block navigation on it, show an error for it, or retry it.
-- Fire anything on `/admin` routes, or put an order number, phone, tracking ID or any identifier into `eventSourceUrl`, `content_name` or a custom param (customer identifiers are never in storefront URLs — see spec 15).
-- Add a consent gate, a cookie banner or a second provider (Open question 4).
+- Fire `Purchase` from a client action, or post it to `/api/analytics/event`.
+- Compute a `value` in the browser.
+- Load the Pixel on any `/admin` page.
 
-#### Existing code to reconcile
+#### Conversion note
 
-- `lib/analytics.ts` already implements the shared `event_id` and the Pixel+backend pair, but: passes a Pixel `value` the caller computed, logs failures with `console.error` in production, has no init guard, and omits `credentials`/forwarding for `fbp`/`fbc` (gap 5).
-- `components/checkout/CheckoutWizard.tsx` computes `subtotal` from `displaySnapshot` prices in local storage and passes it as `value` to `InitiateCheckout`, and `displayTotal = subtotal − discount` as `value` to `AddPaymentInfo` — both are browser-computed values and must be replaced per **Data** above.
-- `components/PixelInit.tsx`: depends on `searchParams`, sends the pathname as `content_name`, and runs under `/admin`.
-- `components/TrackEvent.tsx` is correct (once per mount, StrictMode-safe) and is the model for the other call sites.
-
-#### Backend gaps (all resolved — see Contract additions and Gap resolutions)
-
-1. **`purchaseEventId` is not in any customer-facing response** (spec 15's guest lookup and `GET /api/customer/orders/:orderNumber`, spec 11's `CreateOrderResponse`), so the Pixel-side `Purchase` cannot be fired. The deterministic id is `purchase:<orderId>` and the browser must not learn the internal order id; the id (or a flag) has to be returned by the backend.
-2. **No server-computed checkout total is available before an order exists** to put in the Pixel copy of `InitiateCheckout`/`AddPaymentInfo` (§8.31 wants the discounted total): spec 11's `POST /api/checkout/validate` has no defined response, and `GET /api/cart` returns only the pre-discount `merchandiseSubtotal`. Interim: omit `value`/`currency` from those two Pixel calls.
-3. **`AnalyticsEventRequest.payload` lists only `contentIds` and `searchString`**, though the comment says "ids and quantities"; quantities (needed for `AddToCart` `contents`) have no field.
-4. **The "newly confirmed" signal** for the Pixel `Purchase` is not defined (only that the order payload reports it); the frontend relies on `purchaseEventId` presence plus its own fired-set.
-5. **`fbp`/`fbc` forwarding**: the request type has no field for them, and the API is a separate origin from the site (`NEXT_PUBLIC_API_BASE_URL`), so the backend cannot read the site's `_fbp`/`_fbc` cookies. Open question 2 assumes forwarding; a field (or same-site deployment) is required.
-6. **CSP**: spec 04's policy is described as allowing only the Meta script origin, but the Pixel also reports to a Meta endpoint (images/beacons) which a strict `connect-src`/`img-src` would block, silently dropping the Pixel copy.
-
-#### Spec-vs-spec conflicts (decisions in Gap resolutions)
-
-- Spec 18 says `PageView` fires "on every route change" while §13.16 says the homepage fires `PageView` only; both hold, with the pathname-only rule above. Back-office routes are outside the storefront's PRD scope, so excluding them does not conflict.
+The original Next.js code computed `subtotal`/`displayTotal` from locally stored prices and passed them as the Pixel `value` for `InitiateCheckout`/`AddPaymentInfo`, sent the pathname as `content_name` on `PageView`, ran `PixelInit` under `/admin`, and logged analytics failures in production. The Laravel views and `analytics.js` must not repeat any of these. Because the API and the site now share one origin, the browser no longer needs to forward `_fbp`/`_fbc` in the request body; the server reads them from the cookies (they are excluded from `EncryptCookies` because Meta sets them).
 
 #### Gap resolutions and frontend consequences
 
 | Gap | Decision |
 | --- | --- |
-| 1 | `purchaseEventId` returned by the customer order payloads as above; `PurchasePixel` fires once per id (fired-set in `localStorage`, try/catch). |
-| 2 | Pixel `value` for the two checkout events is `CheckoutPricing.totalAmount`, never a sum. `CheckoutWizard.tsx` stops computing `subtotal`/`displayTotal` for analytics. |
-| 3 | `AddToCart` sends `contents: [{ id, quantity }]` taken from the line just added; server resolves price. |
+| 1 | `purchaseEventId` is returned by the customer order payloads (spec 15); `<x-meta-purchase-pixel>` fires once per id. |
+| 2 | Pixel `value` for the two checkout events is `CheckoutPricing.totalAmount`, never a browser sum. |
+| 3 | `AddToCart` sends `contents: [{ id, quantity }]` taken from the line just added; the server resolves the price. |
 | 4 | "Newly confirmed" = `purchaseEventId !== null` and not in the fired-set. |
-| 5 | `track()` reads `_fbp`/`_fbc` from `document.cookie` and includes them in the POST. |
-| 6 | CSP origins listed above are required configuration for spec 04. |
+| 5 | Same-origin deployment: the server reads `_fbp`/`_fbc` from first-party cookies; optional `fbp`/`fbc` body fields remain accepted for robustness. |
+| 6 | The CSP origins listed above are required configuration for spec 04. |
 
-**Conflict decided.** `PageView` fires on storefront pathname changes only, never on `/admin`; §13.16's homepage rule is satisfied because the homepage fires `PageView` and nothing else.
-
+**Conflict decided.** `PageView` fires on every storefront page load, never on `/admin`; §13.16's homepage rule is satisfied because the homepage fires `PageView` and nothing else.
 ## Security requirements
 
-- **CAPI access token is backend-only** (§6.7) — held in one module, never in a response, never logged, never in any `NEXT_PUBLIC_*` var or client bundle.
+- **CAPI access token is server-only** (§6.7) — read by one class, stored encrypted (`APP_KEY`), never in a response, never logged, never in any view, script or compiled asset.
 - **All customer identifiers are hashed** before leaving the platform (§6.5) — `MetaUserData` has no plain-text field.
 - **Prohibited data cannot be sent** (§6.6) — no builder reads a password, OTP, token, Transaction ID, or payment-proof field; the payload types have no slot for them.
 - **Meta failures are isolated** (§6.8) — no analytics call is awaited by, or transacted with, a business operation.
-- **No unsafe retry** (§6.8).
+- **No unsafe retry** (§6.8) — one HTTP attempt per event; the queued job has `$tries = 1`.
 - **`Purchase` is server-initiated only** — the public ingestion endpoint rejects it, so a client cannot forge a purchase or fire one at submission time (§6.3).
 - **Monetary values are recomputed server-side** (§8.31, §8.16) — a tampered client value cannot reach Meta or influence anything.
-- **Outbound calls go through `safeFetch`** with a host allowlist (`security` §6).
+- **Outbound calls go through `SafeHttp`** with a host allowlist (`security` §6).
 - **CSP** permits exactly the Meta script origin and no other third party (§11.5).
 - **Rate limiting** on the ingestion endpoint (§11.3).
 - No event payload bodies are stored, so the log cannot become a secondary PII store (`database` §4).
@@ -404,7 +372,7 @@ No forms. No visible element is added, so no layout, touch-target or contrast im
 5. Confirming the order fires exactly one CAPI `Purchase`, with `value` equal to `orders.total_amount` and `currency: 'BDT'`.
 6. Confirming a COD order fires `Purchase` on the same transition (§6.3).
 7. With a coupon applied, the `Purchase` value is the **discounted** total, not the subtotal (§8.31, §6.3).
-8. `SELECT count(*) FROM meta_event_log WHERE event_name='Purchase' AND order_id=$1` is 1; a forced second emission is rejected by the unique index.
+8. `MetaEventLog::where('event_name', 'Purchase')->where('order_id', $id)->count()` is 1 per enabled pixel; a forced second emission is rejected by the unique `purchase_once_key` index.
 9. Cancelling or returning a confirmed order fires **no** event of any kind (§6.3).
 10. With the Meta endpoint returning 500 or timing out, order confirmation still succeeds, stock still decrements, and the failure is recorded as `FAILED` (§6.8).
 11. No automatic retry occurs after a failed send — exactly one outbound attempt is recorded (§6.8).
@@ -412,7 +380,7 @@ No forms. No visible element is added, so no layout, touch-target or contrast im
 13. `POST /api/analytics/event` carrying a `value` field returns 400; the server computes the value from the cart (§8.31).
 14. Every CAPI payload's `user_data` fields are 64-character hex hashes; no plain-text email, phone, or name appears in any outbound request (§6.5).
 15. No outbound payload contains a password, OTP, token, Transaction ID, or payment-proof reference (§6.6).
-16. `grep -ri "META_CAPI_ACCESS_TOKEN" frontend/` returns nothing, and the built client bundle does not contain the token (§6.7).
+16. `grep -ri "META_CAPI_ACCESS_TOKEN" resources/ public/build/` returns nothing, and no compiled asset contains a token (§6.7).
 17. Unsetting `META_PIXEL_ID` leaves the storefront fully functional with no Pixel script and `SKIPPED` CAPI entries.
 18. A guest order's `Purchase` carries the same hashed-identifier shape as a registered customer's, with no branch on account type (§6.5).
 19. The homepage fires `PageView` only; clicking into a product fires `ViewContent` on the product page, and the homepage fires no competing content-view event (§13.16).

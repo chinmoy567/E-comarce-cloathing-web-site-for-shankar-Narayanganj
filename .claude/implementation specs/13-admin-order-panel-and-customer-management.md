@@ -24,10 +24,10 @@ After this slice the back-office can actually run the business: Admin/Manager us
 ## Depends on
 
 - **01** — API conventions, pagination, errors.
-- **02** — `customers`, `audit_logs`, `withTransaction`.
-- **03** — `requireAuth('admin')`, `requirePermission`.
-- **04** — `authenticatedCeiling`.
-- **06** — the `payment.view`-gated signed-URL endpoint for payment screenshots.
+- **02** — `customers`, `audit_logs`, `DB::transaction()`.
+- **03** — `auth:admin`, permission gates (`can:`).
+- **04** — `auth-ceiling`.
+- **06** — the `payment.view`-gated temporary signed URL route for payment screenshots.
 - **11** — `orders`, `order_items`, `payments`, `payment_submissions`, `order_status_history`.
 - **12** — the transition service, which is the **only** way this slice changes a status.
 
@@ -56,13 +56,13 @@ After this slice the back-office can actually run the business: Admin/Manager us
 
 ## Database changes
 
-Migration file: `backend/migrations/0013_admin_order_views.sql`
+Migration file: `database/migrations/2026_12_01_001100_add_admin_order_view_indexes.php`
 
 No new tables. Two read-optimizing additions and one column:
 
 - Index `orders (order_status, payment_status, placed_at DESC)` for the list's status tabs.
 - Index `orders (payment_method, order_status)` for the bKash/COD split §5.2 requires.
-- `orders.last_payment_rejected_at timestamptz NULL` — a denormalized copy of the most recent rejection time, written by the rejection transition, so §3.4's "filter/sort by time since rejection or since placement" does not require scanning `payment_submissions` on every list query. The authoritative record remains `payment_submissions.rejected_at`.
+- `orders.last_payment_rejected_at datetime(6) NULL` — a denormalized copy of the most recent rejection time, written by the rejection transition, so §3.4's "filter/sort by time since rejection or since placement" does not require scanning `payment_submissions` on every list query. The authoritative record remains `payment_submissions.rejected_at`.
 
 `payment_submissions` already carries `rejected_at`, `rejected_by`, and `rejection_reason` from spec 11.
 
@@ -70,35 +70,37 @@ No new tables. Two read-optimizing additions and one column:
 
 ### Routes
 
-All under `/api/admin`, all with `requireAuth('admin')` + `rateLimit('authenticatedCeiling')`.
+All in `routes/admin.php` under `/admin`, all with `auth:admin` + `throttle:auth-ceiling`. `GET` routes render Blade views (and answer JSON to Alpine.js when asked); `POST`/`PATCH` routes are form posts or Alpine.js calls that redirect back (or return JSON) with the result.
 
 | Method | Path | Permission |
 | --- | --- | --- |
 | `GET` | `/orders` | `order.view` |
-| `GET` | `/orders/:orderNumber` | `order.view` |
-| `GET` | `/orders/:orderNumber/history` | `order.view` |
-| `GET` | `/orders/:orderNumber/payment` | `payment.view` |
-| `POST` | `/orders/:orderNumber/payment/verify` | `payment.verify` |
-| `POST` | `/orders/:orderNumber/payment/reject` | `payment.reject` |
-| `POST` | `/orders/:orderNumber/confirm` | `order.confirm` |
-| `POST` | `/orders/:orderNumber/cod-confirm` | `order.cod.confirm` |
-| `POST` | `/orders/:orderNumber/processing` | `order.update` |
-| `POST` | `/orders/:orderNumber/cancel` | `order.cancel` |
-| `POST` | `/orders/:orderNumber/payment/collection` | `order.update` |
-| `PATCH` | `/orders/:orderNumber` | `order.update` |
+| `GET` | `/orders/{orderNumber}` | `order.view` |
+| `GET` | `/orders/{orderNumber}/history` | `order.view` |
+| `GET` | `/orders/{orderNumber}/payment` | `payment.view` |
+| `POST` | `/orders/{orderNumber}/payment/verify` | `payment.verify` |
+| `POST` | `/orders/{orderNumber}/payment/reject` | `payment.reject` |
+| `POST` | `/orders/{orderNumber}/confirm` | `order.confirm` |
+| `POST` | `/orders/{orderNumber}/cod-confirm` | `order.cod.confirm` |
+| `POST` | `/orders/{orderNumber}/processing` | `order.update` |
+| `POST` | `/orders/{orderNumber}/cancel` | `order.cancel` |
+| `POST` | `/orders/{orderNumber}/payment/collection` | `order.update` |
+| `PATCH` | `/orders/{orderNumber}` | `order.update` |
 | `GET` | `/customers` | `customer.view` |
-| `GET` | `/customers/:id` | `customer.view` |
-| `GET` | `/customers/:id/orders` | `customer.view` |
-| `PATCH` | `/customers/:id` | `customer.update` |
+| `GET` | `/customers/{id}` | `customer.view` |
+| `GET` | `/customers/{id}/orders` | `customer.view` |
+| `PATCH` | `/customers/{id}` | `customer.update` |
 | `GET` | `/dashboard/summary` | `dashboard.view` |
 
 `payment.view` gates the payment sub-resource separately from `order.view` because §5.18 lists "bKash Payment View" as its own row — a Manager could in principle hold one without the other, and the screenshot's signed URL (spec 06) is gated on the same key.
 
 `order.cod.confirm` is a distinct route from `order.confirm` because §5.18 lists "COD Order Confirmation" as its own row. Both are `Yes` for Manager today, but folding them together would erase a matrix row.
 
-### Types
+### View models and Form Requests
 
-```ts
+The shapes below are written as `field: type` for readability. They are the arrays the controllers pass to the Blade views (and return as JSON to Alpine.js components), and the `*Request` entries are Form Requests with those fields as validation rules.
+
+```text
 type AdminOrderListItem = {
   orderNumber: string;
   placedAt: string;
@@ -142,7 +144,7 @@ type PaymentPanelResponse = {         // §5.3
     id: string;
     transactionId: string | null;
     hasScreenshot: boolean;
-    screenshotObjectId: string | null;   // exchanged for a signed URL via spec 06
+    screenshotObjectId: string | null;   // exchanged for a temporary signed URL via spec 06
     submittedAt: string;
     rejectedAt: string | null;
     rejectedByUserIdentifier: string | null;
@@ -164,7 +166,7 @@ Filters: `orderStatus[]`, `paymentStatus[]`, `shipmentStatus[]`, `paymentMethod`
 
 `hasCodCollectionDiscrepancy` is computed in the query as `payment_method = 'COD' AND order_status = 'DELIVERED' AND payment_status = 'PENDING_COLLECTION'` (§5.21.3: a computed UI condition evaluated at display/query time, never a stored field).
 
-A saved view — "Stale unconfirmed" — filters to `order_status IN ('PENDING_CONFIRMATION','COD_VERIFICATION_PENDING')` and `placed_at < now() - STALE_ORDER_HOURS`. §3.4 is explicit that this is a surfacing mechanism for manual action: **no background job cancels anything on a timer**, and none is built.
+A saved view — "Stale unconfirmed" — filters to `order_status IN ('PENDING_CONFIRMATION','COD_VERIFICATION_PENDING')` and `placed_at < now()->subHours(config('frabrilike.stale_order_hours'))`. §3.4 is explicit that this is a surfacing mechanism for manual action: **no background job cancels anything on a timer**, and none is built.
 
 Always paginated (§11.4).
 
@@ -186,17 +188,17 @@ Not one handler in this slice writes a status column; each loads the order, call
 
 **COD collection resolution** (§5.21.3) — `COLLECTED` → `PENDING_COLLECTION → PAID_COLLECTED`; `NOT_RECOVERABLE` → `PENDING_COLLECTION → REJECTED` with a mandatory reason, leaving `order_status = 'DELIVERED'` untouched.
 
-**`PATCH /orders/:orderNumber`** (§5.2's "update order information according to assigned permissions") — a deliberately narrow whitelist: `deliveryInstructions`, an internal note, and correctable contact fields (`contactName`, `contactPhone`, address components) **before** a shipment exists. It cannot touch any status, any amount, the coupon snapshot, or any line item, because those are owned by the transition service and by §8.23's immutability rule. Every change is audited with previous and new values.
+**`PATCH /admin/orders/{orderNumber}`** (§5.2's "update order information according to assigned permissions") — a deliberately narrow whitelist: `deliveryInstructions`, an internal note, and correctable contact fields (`contactName`, `contactPhone`, address components) **before** a shipment exists. It cannot touch any status, any amount, the coupon snapshot, or any line item, because those are owned by the transition service and by §8.23's immutability rule. Every change is audited with previous and new values.
 
 ### Customer management (§5.7)
 
 `GET /customers` — paginated, searchable by name/phone/email, filterable by `accountType`, each row carrying the registered/guest indicator §5.7 requires.
 
-`GET /customers/:id` — profile, contact, address, account type, account status, and aggregate order statistics. Payment-related detail is included **only** when the actor holds `payment.view` (§5.7: "Sensitive customer information must only be accessible to Admin/Manager users who have the appropriate permission"); otherwise those fields are omitted from the payload entirely rather than nulled, so their absence is not itself informative.
+`GET /admin/customers/{id}` — profile, contact, address, account type, account status, and aggregate order statistics. Payment-related detail is included **only** when the actor holds `payment.view` (§5.7: "Sensitive customer information must only be accessible to Admin/Manager users who have the appropriate permission"); otherwise those fields are omitted from the payload entirely rather than nulled, so their absence is not itself informative.
 
-`GET /customers/:id/orders` — all orders under that customer record, which by construction includes guest orders placed under the same phone number (§5.7, §2.9.4), because they share one `customers` row.
+`GET /admin/customers/{id}/orders` — all orders under that customer record, which by construction includes guest orders placed under the same phone number (§5.7, §2.9.4), because they share one `customers` row.
 
-`PATCH /customers/:id` — `customer.update`-gated, limited to contact and address corrections. It can never change `account_type`, create or alter credentials, or touch `users` — §2.9.8 makes the guest→registered promotion a customer-initiated, phone-verified flow, so no admin path may shortcut it.
+`PATCH /admin/customers/{id}` — `customer.update`-gated, limited to contact and address corrections. It can never change `account_type`, create or alter credentials, or touch `users` — §2.9.8 makes the guest→registered promotion a customer-initiated, phone-verified flow, so no admin path may shortcut it.
 
 ### Dashboard (§5.2)
 
@@ -218,7 +220,7 @@ Not one handler in this slice writes a status column; each loads the order, call
 
 ## Frontend work
 
-Admin routes under `frontend/src/app/admin/orders/` and `/admin/customers/`, following the `design` skill's Order Management, Order Detail, and Payment Verification screens.
+Admin Blade views under `resources/views/admin/orders/` and `resources/views/admin/customers/`, following the `design` skill's Order Management, Order Detail, and Payment Verification screens.
 
 **`/admin/orders`** (`design`: Order Management)
 - Sticky horizontally-scrolling status tabs: All, Pending Verification, COD Pending, Confirmed, Processing, Delivered, Cancelled, Returned.
@@ -226,11 +228,11 @@ Admin routes under `frontend/src/app/admin/orders/` and `/admin/customers/`, fol
 - List rows: order number (14px monospace), customer name with a **Guest** badge when applicable (§5.2), amount (14px `#DC143C` bold), three separate status badges, date (12px gray). Full-width tap target.
 - Status badges use the enum values from §5.21 rendered as the §3.7/§3.8 display labels, never a merged single badge (`frontend` §2).
 
-**`/admin/orders/[orderNumber]`** (`design`: Order Detail)
+**`/admin/orders/{orderNumber}`** (`design`: Order Detail)
 - Header with the order number; a status block showing **three separate statuses** plus a vertical history timeline from `order_status_history`.
 - Customer card on `#F9FAFB`: name with Guest/Registered badge, tappable phone and email, delivery address with both discriminators spelled out ("Thana: …", "Ward: …" or "Upazila / Union" as stored).
 - Items list: 60×60 image, name, variant, quantity, price, then subtotal, **coupon line when present** (code and discount, from the snapshot — §8.23), shipping, and total (§5.2).
-- Payment section per §5.3: method, amount, status badge, Transaction ID in monospace, screenshot thumbnail that opens full-screen via a signed URL fetched on demand (spec 06), submission history with rejection reasons and the rejecting user.
+- Payment section per §5.3: method, amount, status badge, Transaction ID in monospace, screenshot thumbnail that opens full-screen via a temporary signed URL fetched on demand by Alpine.js (spec 06), submission history with rejection reasons and the rejecting user.
 - **Customer Risk slot** (§7.7) — rendered empty here, filled by spec 16.
 - **Shipment slot** — rendered read-only here, made actionable by spec 14.
 - Sticky bottom action bar showing only the actions `allowedActions` permits: Verify Payment, Reject Payment, Confirm Order, Start Processing, Cancel Order, Mark COD Collected.
@@ -238,7 +240,7 @@ Admin routes under `frontend/src/app/admin/orders/` and `/admin/customers/`, fol
 - A **COD discrepancy banner** when `hasCodCollectionDiscrepancy` is true, offering "Mark Collected" and "Mark Not Recoverable" (§5.21.3).
 - Actions the actor lacks are hidden, and a 403 from the backend is still rendered as a clear message (`frontend` §3 — the UI gate is convenience, the backend is the control).
 
-**`/admin/customers`** and **`/admin/customers/[id]`** — list with registered/guest indicator and search; detail with profile, addresses, order history, and account type. Payment-related sections render only for users holding `payment.view`.
+**`/admin/customers`** and **`/admin/customers/{id}`** — list with registered/guest indicator and search; detail with profile, addresses, order history, and account type. Payment-related sections render only for users holding `payment.view`.
 
 **`/admin`** — metric cards (Total Orders, Revenue, Pending Verification, COD Pending, Needs Attention) at 60% width scrolling horizontally on mobile, a recent-orders list, and quick actions, per the `design` skill's Admin Dashboard.
 
@@ -250,11 +252,11 @@ All screens mobile-first at 375px with 44px minimum targets, explicit loading/em
 - **No status is written directly.** Every mutation calls spec 12, which re-validates the transition, re-checks the permission, and writes the audit trail. Spec 12's database trigger makes a bypass impossible even by mistake.
 - **A bKash order cannot be confirmed before verification** — enforced as a transition precondition, not as a UI rule (§5.3, §3.10 rule 1).
 - **Reasons are mandatory** on rejection and cancellation, so a destructive action always carries an accountable explanation (§5.21.2, §5.21.7).
-- **Payment screenshots stay private** — the panel returns an object id, and the image is fetched through spec 06's `payment.view`-gated, short-lived signed URL. The raw storage path never appears in a response.
+- **Payment screenshots stay private** — the panel returns an object id, and the image is fetched through spec 06's `payment.view`-gated, short-lived temporary signed URL. The raw disk path never appears in a response or view.
 - **Sensitive customer data is permission-scoped** (§5.7) — payment-related fields are omitted from the payload for actors without `payment.view`.
 - **The `PATCH` whitelist** prevents an "update order information" permission from becoming a way to alter amounts, statuses, or the coupon snapshot (§8.23's immutability).
 - **No admin path creates or alters customer credentials** — §2.9.8's promotion is customer-initiated and phone-verified.
-- **All list endpoints paginate** (§11.4); all inputs use `.strict()` schemas (§11.6).
+- **All list views paginate** (§11.4); all inputs use Form Requests that reject unknown fields (§11.6).
 - **Every action is audited** with actor, previous and new values, and reason (§5.15 rule 10, §5.21.11).
 
 ## Data integrity / idempotency
@@ -268,7 +270,7 @@ All screens mobile-first at 375px with 44px minimum targets, explicit loading/em
 
 ## Acceptance criteria
 
-1. `GET /api/admin/orders` returns paginated orders with separate `orderStatus`, `paymentStatus`, and `shipmentStatus` fields and an `isGuestOrder` flag on every row.
+1. `GET /admin/orders` lists paginated orders with separate `orderStatus`, `paymentStatus`, and `shipmentStatus` fields and an `isGuestOrder` flag on every row.
 2. Filtering by `paymentMethod=BKASH` and `COD` returns disjoint sets covering all orders (§5.2's required distinction).
 3. A guest order shows `isGuestOrder: true` on both list and detail and is otherwise identical in shape to a registered order (§5.2).
 4. `POST /orders/:n/payment/verify` on a `PENDING_VERIFICATION` bKash order sets `payment_status = 'PAID_VERIFIED'` and leaves `order_status = 'PENDING_CONFIRMATION'` (§5.3, §5.21.11).
@@ -282,15 +284,15 @@ All screens mobile-first at 375px with 44px minimum targets, explicit loading/em
 12. A delivered COD order with `PENDING_COLLECTION` shows `hasCodCollectionDiscrepancy: true` on both list and detail, and no column stores it (§5.21.3).
 13. Marking it `COLLECTED` sets `PAID_COLLECTED`; marking it `NOT_RECOVERABLE` with a reason sets `REJECTED` and leaves `order_status = 'DELIVERED'` (§5.21.3).
 14. The detail response includes the coupon snapshot (code, type, discount, eligible subtotal) matching what was stored at placement, even after the coupon is archived (§8.23, §5.2).
-15. `GET /orders/:n/payment` as a user without `payment.view` returns 403; the screenshot's signed URL is likewise refused (spec 06).
+15. `GET /admin/orders/{orderNumber}/payment` as a user without `payment.view` returns 403; the screenshot's signed URL is likewise refused (spec 06).
 16. A Manager without `order.cancel` (an `Assigned` row) gets 403 on cancel and 200 once granted; a Manager can verify and reject payments by default (`Yes` rows).
 17. `PATCH /orders/:n` with `{"totalAmount": 1}` or `{"orderStatus":"DELIVERED"}` returns `400`; with `{"deliveryInstructions":"…"}` it succeeds and is audited.
 18. Editing contact/address after a shipment exists returns `409 ORDER_LOCKED_FOR_EDIT`.
 19. Every action writes an `order_status_history` row and an `audit_logs` row naming the actor and reason.
 20. The "Stale unconfirmed" view lists orders older than the configured threshold and **nothing is cancelled automatically** — re-querying after the threshold shows the same orders still open (§3.4).
-21. `GET /customers` shows a registered/guest indicator per row; `GET /customers/:id/orders` for a customer who ordered first as a guest and later registered returns both sets (§5.7, §2.9.4).
-22. `GET /customers/:id` omits payment-related fields entirely for an actor without `payment.view` (§5.7).
-23. `PATCH /customers/:id` cannot change `account_type` or create credentials.
+21. `GET /admin/customers` shows a registered/guest indicator per row; `GET /admin/customers/{id}/orders` for a customer who ordered first as a guest and later registered returns both sets (§5.7, §2.9.4).
+22. `GET /admin/customers/{id}` omits payment-related fields entirely for an actor without `payment.view` (§5.7).
+23. `PATCH /admin/customers/{id}` cannot change `account_type` or create credentials.
 24. `GET /dashboard/summary` counts match the underlying queries.
 25. At 375px the order list and detail render with no horizontal scroll (status tabs scroll horizontally by design), 44px targets, and a sticky action bar.
 26. No handler in this slice contains an `UPDATE` touching a status column (verified by grep and by spec 12's trigger).

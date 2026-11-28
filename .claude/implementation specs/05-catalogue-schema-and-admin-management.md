@@ -13,7 +13,7 @@ After this slice the catalogue exists and is fully manageable from the back-offi
 - `06-rbac.md` §5.18 — the catalogue permission rows: Product Create/Update (Yes/Yes), Product Delete (Yes/Assigned), Category Management, Product Image Management, Size/Colour Management, Variant Management, Price Management, Inventory Management, Product Visibility (all Yes/Yes).
 - `06-rbac.md` §5.15 rule 9–10 — backend authorizes and audits.
 - `01-overview.md` §1.1 — SEO-friendly URLs, which requires stable product/category slugs.
-- `13-homepage-cms.md` §13.5 — automatic product selection rules depend on `Featured`, `Active`, category membership, creation recency, and out-of-stock exclusion; §13.6 — manual selection respects `Active`/`Inactive`; §13.9 — one shared `<ProductCard />` with image, name, price, discounted price, discount indicator, Featured indicator, out-of-stock state.
+- `13-homepage-cms.md` §13.5 — automatic product selection rules depend on `Featured`, `Active`, category membership, creation recency, and out-of-stock exclusion; §13.6 — manual selection respects `Active`/`Inactive`; §13.9 — one shared `<x-product-card>` Blade component with image, name, price, discounted price, discount indicator, Featured indicator, out-of-stock state.
 - `10-coupon-discount.md` §8.12 — coupon product/category eligibility references existing product and category IDs; §8.14 — eligible subtotal uses **current catalogue prices looked up fresh server-side**.
 - `12-whatsapp-contact.md` §12.3, §12.5 — the product page needs stock status and an optional SKU/product ID and variant selection.
 - `11-security-hardening.md` §11.4 (pagination), §11.6 (schema validation, sanitization of stored content).
@@ -21,10 +21,10 @@ After this slice the catalogue exists and is fully manageable from the back-offi
 
 ## Depends on
 
-- **01** — API conventions, validation, pagination, error taxonomy.
-- **02** — `audit_logs`, `withTransaction`, shared types.
-- **03** — `requireAuth('admin')`, `requirePermission`, the seeded permission catalogue.
-- **04** — `sanitizeHtml` for product descriptions; `authenticatedCeiling` limiter.
+- **01** — conventions, Form Requests, pagination, exception taxonomy.
+- **02** — `audit_logs`, `DB::transaction()`, enums.
+- **03** — `auth:admin`, permission gates (`can:`), the seeded permission catalogue.
+- **04** — `HtmlSanitizer` for product descriptions; `auth-ceiling` limiter.
 
 ## Scope
 
@@ -34,31 +34,33 @@ After this slice the catalogue exists and is fully manageable from the back-offi
 - Slug generation and uniqueness.
 - Admin CRUD for categories, products, attributes, and variants.
 - Visibility (`Active`/`Inactive`) and `Featured` control.
-- Stock management: per-variant quantity, low-stock threshold, and the two atomic primitives `decrementStock` / `restoreStock` that spec 12 calls.
+- Stock management: per-variant quantity, low-stock threshold, and the two atomic primitives `InventoryService::decrementStock()` / `restoreStock()` that spec 12 calls.
 - Derived out-of-stock computation.
-- Admin catalogue frontend: product list, product editor, category manager.
+- Admin catalogue Blade views: product list, product editor, category manager.
 
 **Out of scope / deferred**
 
-- Image upload and Supabase Storage — deferred to spec **06** (this slice creates the `product_images` table and the ordering/primary-image semantics so spec 06 only adds the upload path).
+- Image upload and file storage — deferred to spec **06** (this slice creates the `product_images` table and the ordering/primary-image semantics so spec 06 only adds the upload path).
 - Storefront browsing, search, filtering, product detail page, SEO metadata — deferred to spec **07**.
 - Cart and wishlist — deferred to spec **09**.
 - Coupon product/category join tables — deferred to spec **10**.
-- Calling `decrementStock`/`restoreStock` from a status transition — deferred to spec **12**, which owns the state machine. This slice provides and tests the primitives in isolation; spec 12 owns *when* they fire.
+- Calling `decrementStock()`/`restoreStock()` from a status transition — deferred to spec **12**, which owns the state machine. This slice provides and tests the primitives in isolation; spec 12 owns *when* they fire.
 - Product reviews/ratings — the `design` skill shows an optional rating in the product card, but **no PRD defines a review system**; see Open questions.
 
 ## Database changes
 
-Migration file: `backend/migrations/0005_catalogue.sql`
+Migration file: `database/migrations/2026_12_01_000300_create_catalogue_tables.php`
 
-### Enums
+### Value sets
 
-```sql
-CREATE TYPE product_status AS ENUM ('ACTIVE', 'INACTIVE');
-CREATE TYPE attribute_type AS ENUM ('SIZE', 'COLOUR', 'AGE_GROUP', 'OTHER');
+`varchar(32)` columns with `CHECK` constraints and PHP backed enums:
+
+```php
+enum ProductStatus: string { case ACTIVE = 'ACTIVE'; case INACTIVE = 'INACTIVE'; }
+enum AttributeType: string { case SIZE = 'SIZE'; case COLOUR = 'COLOUR'; case AGE_GROUP = 'AGE_GROUP'; case OTHER = 'OTHER'; }
 ```
 
-`product_status` has exactly two values because §5.1's note states Active/Inactive are two values of one status. `OUT_OF_STOCK` is deliberately **not** a value — §5.1 states it "is not a separately settable status — it is derived from the same stock/inventory data… it is not stored as its own independent state."
+`ProductStatus` has exactly two values because §5.1's note states Active/Inactive are two values of one status. `OUT_OF_STOCK` is deliberately **not** a value — §5.1 states it "is not a separately settable status — it is derived from the same stock/inventory data… it is not stored as its own independent state."
 
 ### `categories`
 
@@ -66,16 +68,16 @@ Self-referencing tree covering categories and subcategories (§5.1).
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `parent_id` | `uuid` | NULL | — | FK → `categories(id)` ON DELETE RESTRICT; NULL = top-level |
-| `name` | `text` | NOT NULL | — | |
-| `slug` | `text` | NOT NULL | — | SEO-friendly URL segment |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `parent_id` | `char(36)` | NULL | — | FK → `categories(id)` ON DELETE RESTRICT; NULL = top-level |
+| `name` | `varchar(150)` | NOT NULL | — | |
+| `slug` | `varchar(100)` | NOT NULL | — | SEO-friendly URL segment |
 | `description` | `text` | NULL | — | |
-| `display_order` | `integer` | NOT NULL | `0` | |
-| `status` | `product_status` | NOT NULL | `'ACTIVE'` | Storefront visibility |
-| `image_url` | `text` | NULL | — | Category card image (uploaded in spec 06) |
-| `created_by` / `updated_by` | `uuid` | NULL | — | FK → `users(id)` |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL | `now()` | |
+| `display_order` | `int` | NOT NULL | `0` | |
+| `status` | `varchar(32)` | NOT NULL | `'ACTIVE'` | Storefront visibility; `ProductStatus` |
+| `image_url` | `varchar(500)` | NULL | — | Category card image (uploaded in spec 06) |
+| `created_by` / `updated_by` | `char(36)` | NULL | — | FK → `users(id)` |
+| `created_at` / `updated_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | UTC |
 
 - `UNIQUE (slug)`; index on `(parent_id, display_order)`; `CHECK (parent_id IS NULL OR parent_id <> id)`.
 - Depth is limited to two levels (category → subcategory) by a service-layer check: a category whose `parent_id` is non-null cannot itself be a parent. §5.1 speaks only of "categories and subcategories."
@@ -85,22 +87,22 @@ Self-referencing tree covering categories and subcategories (§5.1).
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `category_id` | `uuid` | NOT NULL | — | FK → `categories(id)` ON DELETE RESTRICT |
-| `name` | `text` | NOT NULL | — | |
-| `slug` | `text` | NOT NULL | — | §1.1 SEO-friendly URLs |
-| `sku` | `text` | NULL | — | Optional (§12.5: "included only if the product has one") |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `category_id` | `char(36)` | NOT NULL | — | FK → `categories(id)` ON DELETE RESTRICT |
+| `name` | `varchar(200)` | NOT NULL | — | `utf8mb4_unicode_ci` (case-insensitive search) |
+| `slug` | `varchar(100)` | NOT NULL | — | §1.1 SEO-friendly URLs |
+| `sku` | `varchar(64)` | NULL | — | Optional (§12.5: "included only if the product has one") |
 | `description` | `text` | NULL | — | Sanitized server-side before storage (§11.6) |
-| `base_price` | `numeric(12,2)` | NOT NULL | — | BDT; `CHECK (base_price >= 0)` |
-| `compare_at_price` | `numeric(12,2)` | NULL | — | Original price for the strikethrough/discount indicator (`design`: Price section; §13.9 ProductCard) |
-| `status` | `product_status` | NOT NULL | `'INACTIVE'` | New products start hidden |
-| `is_featured` | `boolean` | NOT NULL | `false` | Independent of status (§5.1 note) |
-| `weight_grams` | `integer` | NULL | — | Parcel weight sent to couriers (§4.2) |
-| `created_by` / `updated_by` | `uuid` | NULL | — | |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL | `now()` | |
+| `base_price` | `decimal(12,2)` | NOT NULL | — | BDT; `CHECK (base_price >= 0)` |
+| `compare_at_price` | `decimal(12,2)` | NULL | — | Original price for the strikethrough/discount indicator (`design`: Price section; §13.9 ProductCard) |
+| `status` | `varchar(32)` | NOT NULL | `'INACTIVE'` | New products start hidden |
+| `is_featured` | `tinyint(1)` | NOT NULL | `0` | Independent of status (§5.1 note) |
+| `weight_grams` | `int` | NULL | — | Parcel weight sent to couriers (§4.2) |
+| `created_by` / `updated_by` | `char(36)` | NULL | — | |
+| `created_at` / `updated_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | UTC |
 
-- `UNIQUE (slug)`; `UNIQUE (sku)` partial `WHERE sku IS NOT NULL`.
-- Indexes: `(status, created_at DESC)` for §13.5's `LATEST` rule; `(status, is_featured)` for `FEATURED`; `(category_id, status)` for `CATEGORY`; a trigram or `to_tsvector` index on `name` for spec 07's search.
+- `UNIQUE (slug)`; `UNIQUE (sku)` (MySQL allows many `NULL`s, so no partial index is needed).
+- Indexes: `(status, created_at DESC)` for §13.5's `LATEST` rule; `(status, is_featured)` for `FEATURED`; `(category_id, status)` for `CATEGORY`. Spec 07's search uses `name LIKE ?` with `%term%` on the case-insensitive collation. MySQL has no trigram index, which is acceptable at this catalogue size (spec 23 O-4).
 - `CHECK (compare_at_price IS NULL OR compare_at_price >= base_price)` — a "discount" that raises the price is a data error.
 
 **Status/Featured independence (§5.1 note).** `status` and `is_featured` are separate columns; an Inactive product may be Featured. Only Active + Featured products surface on the storefront — that rule lives in the query layer (spec 07 and §13.5), not in the schema, exactly as the note describes it.
@@ -113,19 +115,19 @@ Self-referencing tree covering categories and subcategories (§5.1).
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `type` | `attribute_type` | NOT NULL | SIZE / COLOUR / AGE_GROUP / OTHER |
-| `name` | `text` | NOT NULL | Display label, e.g. "Size" |
-| `display_order` | `integer` | NOT NULL | |
+| `id` | `char(36)` | NOT NULL | PK |
+| `type` | `varchar(32)` | NOT NULL | SIZE / COLOUR / AGE_GROUP / OTHER (`AttributeType`) |
+| `name` | `varchar(100)` | NOT NULL | Display label, e.g. "Size" |
+| `display_order` | `int` | NOT NULL | |
 
 `product_attribute_values`:
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `attribute_id` | `uuid` | NOT NULL | FK → `product_attributes(id)` ON DELETE RESTRICT |
-| `value` | `text` | NOT NULL | e.g. "M", "Navy", "Kids" |
-| `display_order` | `integer` | NOT NULL | |
+| `id` | `char(36)` | NOT NULL | PK |
+| `attribute_id` | `char(36)` | NOT NULL | FK → `product_attributes(id)` ON DELETE RESTRICT |
+| `value` | `varchar(100)` | NOT NULL | e.g. "M", "Navy", "Kids" |
+| `display_order` | `int` | NOT NULL | |
 
 - `UNIQUE (attribute_id, value)`.
 
@@ -135,17 +137,17 @@ Stock lives here (§5.1: "Stock should be managed at the appropriate product or 
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `product_id` | `uuid` | NOT NULL | — | FK → `products(id)` ON DELETE CASCADE |
-| `sku` | `text` | NULL | — | Per-variant SKU |
-| `price` | `numeric(12,2)` | NULL | — | Overrides `products.base_price` when set |
-| `compare_at_price` | `numeric(12,2)` | NULL | — | |
-| `stock_quantity` | `integer` | NOT NULL | `0` | `CHECK (stock_quantity >= 0)` |
-| `low_stock_threshold` | `integer` | NOT NULL | `5` | Drives §5.9's low-stock report |
-| `is_active` | `boolean` | NOT NULL | `true` | A retired variant |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL | `now()` | |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `product_id` | `char(36)` | NOT NULL | — | FK → `products(id)` ON DELETE CASCADE |
+| `sku` | `varchar(64)` | NULL | — | Per-variant SKU |
+| `price` | `decimal(12,2)` | NULL | — | Overrides `products.base_price` when set |
+| `compare_at_price` | `decimal(12,2)` | NULL | — | |
+| `stock_quantity` | `int` | NOT NULL | `0` | `CHECK (stock_quantity >= 0)` |
+| `low_stock_threshold` | `int` | NOT NULL | `5` | Drives §5.9's low-stock report |
+| `is_active` | `tinyint(1)` | NOT NULL | `1` | A retired variant |
+| `created_at` / `updated_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | UTC |
 
-- `UNIQUE (sku)` partial `WHERE sku IS NOT NULL`.
+- `UNIQUE (sku)` (plain; `NULL`s do not collide).
 - Index on `product_id`.
 - **`CHECK (stock_quantity >= 0)` is the structural guarantee behind §5.1's oversell rule** — even if application logic were wrong, the database refuses a negative stock row, so a decrement below zero fails rather than overselling.
 
@@ -153,8 +155,8 @@ Stock lives here (§5.1: "Stock should be managed at the appropriate product or 
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `variant_id` | `uuid` | NOT NULL | FK → `product_variants(id)` ON DELETE CASCADE |
-| `attribute_value_id` | `uuid` | NOT NULL | FK → `product_attribute_values(id)` ON DELETE RESTRICT |
+| `variant_id` | `char(36)` | NOT NULL | FK → `product_variants(id)` ON DELETE CASCADE |
+| `attribute_value_id` | `char(36)` | NOT NULL | FK → `product_attribute_values(id)` ON DELETE RESTRICT |
 
 - PK `(variant_id, attribute_value_id)`.
 - A service-layer check enforces that two variants of the same product cannot share an identical attribute-value combination (§5.1's variant example implies "Black / M" is one variant).
@@ -167,147 +169,126 @@ Created here; populated by spec 06.
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `product_id` | `uuid` | NOT NULL | — | FK → `products(id)` ON DELETE CASCADE |
-| `storage_path` | `text` | NOT NULL | — | Supabase Storage object path |
-| `alt_text` | `text` | NULL | — | Required for accessibility (`design`: Images) |
-| `display_order` | `integer` | NOT NULL | `0` | |
-| `is_primary` | `boolean` | NOT NULL | `false` | |
-| `created_at` | `timestamptz` | NOT NULL | `now()` | |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `product_id` | `char(36)` | NOT NULL | — | FK → `products(id)` ON DELETE CASCADE |
+| `storage_path` | `varchar(500)` | NOT NULL | — | Path on the `public` disk (spec 06) |
+| `alt_text` | `varchar(255)` | NULL | — | Required for accessibility (`design`: Images) |
+| `display_order` | `int` | NOT NULL | `0` | |
+| `is_primary` | `tinyint(1)` | NOT NULL | `0` | |
+| `primary_product_id` | `char(36)` | — | generated | `AS (IF(is_primary, product_id, NULL)) STORED` |
+| `created_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
 
-- Unique partial index enforcing at most one primary image per product: `CREATE UNIQUE INDEX ON product_images (product_id) WHERE is_primary`.
+- At most one primary image per product: `UNIQUE (primary_product_id)` on the stored generated column (replaces PostgreSQL's partial unique index `WHERE is_primary`).
 
 ## Backend work
 
 ### Routes
 
-All under `/api/admin/catalogue`, all requiring `requireAuth('admin')` + the named permission + `rateLimit('authenticatedCeiling')`.
+All in `routes/admin.php` under the prefix `/admin/catalogue`, all requiring `auth:admin` + `can:<permission>` + `throttle:auth-ceiling`. Each `GET` returns a Blade view; each write is a form post (method-spoofed) or an Alpine.js JSON call, and redirects back with a flashed status on success.
 
 | Method | Path | Permission |
 | --- | --- | --- |
 | `GET` | `/categories` | `category.manage` |
 | `POST` | `/categories` | `category.manage` |
-| `PATCH` | `/categories/:id` | `category.manage` |
-| `DELETE` | `/categories/:id` | `category.manage` |
+| `PATCH` | `/categories/{id}` | `category.manage` |
+| `DELETE` | `/categories/{id}` | `category.manage` |
 | `GET` | `/attributes` | `product.attribute.manage` |
 | `POST` | `/attributes` | `product.attribute.manage` |
-| `POST` | `/attributes/:id/values` | `product.attribute.manage` |
-| `DELETE` | `/attributes/:id/values/:valueId` | `product.attribute.manage` |
+| `POST` | `/attributes/{id}/values` | `product.attribute.manage` |
+| `DELETE` | `/attributes/{id}/values/{valueId}` | `product.attribute.manage` |
 | `GET` | `/products` | `product.update`¹ |
+| `GET` | `/products/create` | `product.create` |
 | `POST` | `/products` | `product.create` |
-| `GET` | `/products/:id` | `product.update` |
-| `PATCH` | `/products/:id` | `product.update` |
-| `DELETE` | `/products/:id` | `product.delete` |
-| `PATCH` | `/products/:id/price` | `product.price.manage` |
-| `PATCH` | `/products/:id/visibility` | `product.visibility.manage` |
-| `POST` | `/products/:id/variants` | `product.variant.manage` |
-| `PATCH` | `/variants/:id` | `product.variant.manage` |
-| `DELETE` | `/variants/:id` | `product.variant.manage` |
-| `PATCH` | `/variants/:id/stock` | `inventory.manage` |
+| `GET` | `/products/{id}` | `product.update` |
+| `PATCH` | `/products/{id}` | `product.update` |
+| `DELETE` | `/products/{id}` | `product.delete` |
+| `PATCH` | `/products/{id}/price` | `product.price.manage` |
+| `PATCH` | `/products/{id}/visibility` | `product.visibility.manage` |
+| `POST` | `/products/{id}/variants` | `product.variant.manage` |
+| `PATCH` | `/variants/{id}` | `product.variant.manage` |
+| `DELETE` | `/variants/{id}` | `product.variant.manage` |
+| `PATCH` | `/variants/{id}/stock` | `inventory.manage` |
 
 ¹ The §5.18 matrix has no "Product View" row. Listing products in the back-office is gated on `product.update` (Yes for both roles) rather than on an invented key, since §5.16 forbids inventing permission keys.
 
-Three separate permissions are enforced on distinct sub-resources, per §5.18's separate matrix rows: changing price requires `product.price.manage`, changing visibility requires `product.visibility.manage`, and changing stock requires `inventory.manage` — a Manager with `product.update` alone cannot change a price, a visibility flag, or stock. This is why those three are separate endpoints rather than fields on the general `PATCH /products/:id`.
+Three separate permissions are enforced on distinct sub-resources, per §5.18's separate matrix rows: changing price requires `product.price.manage`, changing visibility requires `product.visibility.manage`, and changing stock requires `inventory.manage` — a Manager with `product.update` alone cannot change a price, a visibility flag, or stock. This is why those three are separate routes with their own Form Requests rather than fields on the general `PATCH /products/{id}` (whose Form Request rejects `base_price`, `status` and stock fields as unknown).
 
-### Types
+### Form Requests and view data
 
-```ts
-type CategoryResponse = {
-  id: string; parentId: string | null; name: string; slug: string;
-  description: string | null; displayOrder: number;
-  status: 'ACTIVE' | 'INACTIVE'; imageUrl: string | null;
-};
+```text
+Category view data: id, parentId, name, slug, description, displayOrder, status (ACTIVE|INACTIVE), imageUrl
 
-type CreateProductRequest = {
-  categoryId: string;
-  name: string;
-  sku?: string;
-  description?: string;
-  basePrice: number;
-  compareAtPrice?: number;
-  weightGrams?: number;
-  isFeatured?: boolean;
-  variants: Array<{
-    sku?: string;
-    price?: number;
-    compareAtPrice?: number;
-    stockQuantity: number;
-    lowStockThreshold?: number;
-    attributeValueIds: string[];   // [] for a no-option product
-  }>;
-};
+StoreProductRequest
+  category_id      required|uuid|exists:categories,id
+  name             required|string|max:200
+  sku              nullable|string|max:64
+  description      nullable|string            (sanitized in the service)
+  base_price       required|decimal:0,2|min:0
+  compare_at_price nullable|decimal:0,2|gte:base_price
+  weight_grams     nullable|integer|min:0
+  is_featured      boolean
+  variants         required|array|min:1
+  variants.*.sku, variants.*.price, variants.*.compare_at_price, variants.*.stock_quantity (integer|min:0),
+  variants.*.low_stock_threshold, variants.*.attribute_value_ids (array; [] for a no-option product)
 
-type ProductResponse = {
-  id: string; categoryId: string; name: string; slug: string;
-  sku: string | null; description: string | null;
-  basePrice: number; compareAtPrice: number | null;
-  status: 'ACTIVE' | 'INACTIVE'; isFeatured: boolean;
-  weightGrams: number | null;
-  variants: VariantResponse[];
-  images: ProductImageResponse[];
-  totalStock: number;        // derived: sum of active variants' stock
-  isOutOfStock: boolean;     // derived: totalStock === 0 — never stored (§5.1)
-};
+Product view data (admin): id, categoryId, name, slug, sku, description, basePrice, compareAtPrice,
+  status, isFeatured, weightGrams, variants[], images[],
+  totalStock     derived: sum of active variants' stock
+  isOutOfStock   derived: totalStock === 0 — never stored (§5.1)
 
-type UpdateStockRequest = { stockQuantity: number; reason: string };
-type UpdateVisibilityRequest = { status: 'ACTIVE' | 'INACTIVE' };
-type UpdatePriceRequest = { basePrice?: number; compareAtPrice?: number | null };
+UpdateStockRequest       stock_quantity: required|integer|min:0, reason: required|string|max:500
+UpdateVisibilityRequest  status: required|in:ACTIVE,INACTIVE
+UpdatePriceRequest       base_price?: decimal:0,2|min:0, compare_at_price?: nullable|decimal:0,2
 ```
 
-`isOutOfStock` and `totalStock` are computed at read time from `product_variants.stock_quantity`. There is no stored out-of-stock column and no code path that writes one (§5.1).
+Prices are cast `decimal:2` (strings in PHP) and never converted to float. `isOutOfStock` and `totalStock` are computed at read time from `product_variants.stock_quantity` (an Eloquent accessor or a `withSum()` aggregate). There is no stored out-of-stock column and no code path that writes one (§5.1).
 
 ### Validation rules
 
 - `name` 1–200 chars, trimmed. `slug` is generated, never accepted from the client.
-- `basePrice`, `price`, `compareAtPrice` ≥ 0, at most 2 decimal places, `numeric` not float.
-- `stockQuantity` integer ≥ 0.
-- `description` passes through `sanitizeHtml` (spec 04) before storage (§11.6).
-- `attributeValueIds` must all exist and must not duplicate an existing variant's combination on the same product.
-- `categoryId` must exist and be `ACTIVE` or the request explicitly acknowledges an inactive category.
+- `base_price`, `price`, `compare_at_price` ≥ 0, at most 2 decimal places, `decimal` not float.
+- `stock_quantity` integer ≥ 0.
+- `description` passes through `HtmlSanitizer` (spec 04) before storage (§11.6).
+- `attribute_value_ids` must all exist and must not duplicate an existing variant's combination on the same product.
+- `category_id` must exist and be `ACTIVE` or the request explicitly acknowledges an inactive category.
 
-### Slug generation (`services/slug.service.ts`)
+### Slug generation (`app/Services/Catalogue/SlugService.php`)
 
-Lower-cased, ASCII-transliterated, non-alphanumerics collapsed to `-`, trimmed to 80 chars. Collisions get a `-2`, `-3` suffix, resolved inside the insert transaction so two concurrent creates cannot both take a slug (the `UNIQUE` constraint is the real guard; the service retries on conflict).
+`Str::slug(Str::ascii($name))`, trimmed to 80 chars. Collisions get a `-2`, `-3` suffix, resolved inside the insert transaction so two concurrent creates cannot both take a slug (the `UNIQUE` constraint is the real guard; the service catches `UniqueConstraintViolationException` and retries).
 
-Per the `seo` skill §2, slugs are **stable**: renaming a product does not change its slug by default. A slug change is an explicit, separate field on `PATCH /products/:id`, and the old slug is recorded so spec 07 can issue a redirect rather than a 404.
+Per the `seo` skill §2, slugs are **stable**: renaming a product does not change its slug by default. A slug change is an explicit, separate field on `PATCH /products/{id}`, and the old slug is recorded so spec 07 can issue a redirect rather than a 404.
 
-### Stock primitives (`services/inventory.service.ts`)
+### Stock primitives (`app/Services/Catalogue/InventoryService.php`)
 
-These are the functions spec 12 calls from inside the order state-transition transaction. They are defined and tested here in isolation.
+These are the methods spec 12 calls from inside the order state-transition transaction. They are defined and tested here in isolation.
 
-```ts
+```php
 // Atomic check-and-decrement per §5.1 "Stock decrement concurrency".
-// Returns ok:false (never throws, never partially applies) when stock is insufficient.
-// Items are sorted by variantId before any UPDATE is issued (deadlock-free lock ordering).
-decrementStock(
-  items: Array<{ variantId: string; quantity: number }>,
-  ctx: { orderId: string; actorUserId: string | null }
-): Promise<{ ok: true } | { ok: false; insufficient: Array<{ variantId: string; available: number; requested: number }> }>;
+// Returns StockResult::ok() or StockResult::insufficient([...]) — never throws for shortage,
+// never partially applies. Items are sorted by variant_id before any UPDATE (deadlock-free lock order).
+public function decrementStock(array $items /* [['variant_id' => string, 'quantity' => int]] */,
+                               string $orderId, ?string $actorUserId): StockResult;
 
-// The single uniform restoration rule per §5.1 "Stock restoration rule".
-// Items are sorted by variantId before any UPDATE is issued (same lock ordering as decrementStock).
-restoreStock(
-  items: Array<{ variantId: string; quantity: number }>,
-  ctx: { orderId: string; reason: string; actorUserId: string | null }
-): Promise<void>;
+// The single uniform restoration rule per §5.1 "Stock restoration rule". Same lock ordering.
+public function restoreStock(array $items, string $orderId, string $reason, ?string $actorUserId): void;
 ```
 
-`decrementStock` issues, per item, a **conditional update**, never a read-then-write:
+`decrementStock()` issues, per item, a **conditional update**, never a read-then-write:
 
-```sql
-UPDATE product_variants
-   SET stock_quantity = stock_quantity - $qty
- WHERE id = $variantId
-   AND stock_quantity >= $qty
+```php
+$affected = DB::update(
+    'UPDATE product_variants SET stock_quantity = stock_quantity - ?, updated_at = ? WHERE id = ? AND stock_quantity >= ?',
+    [$qty, now(), $variantId, $qty]
+);
 ```
 
-**Lock ordering — items are sorted by `variant_id` before the first update is issued.** Each conditional `UPDATE` takes a row lock that is held until the enclosing transaction commits, so two concurrent confirmations touching the same two variants in opposite order would deadlock (Postgres aborts one with SQLSTATE `40P01`, surfacing as a spurious confirmation failure on a legitimate order). Sorting the items by `variant_id` in both `decrementStock` and `restoreStock` makes every transaction acquire locks in the same global order, so the wait-for cycle cannot form. This is not optional — it is the reason a multi-item order is safe to confirm under concurrency, and it costs one `sort()` call. A `40P01` that still escapes (a deadlock with an unrelated statement) is retried once by the caller before being surfaced.
+**Lock ordering — items are sorted by `variant_id` before the first update is issued.** Each conditional `UPDATE` takes an InnoDB row lock that is held until the enclosing transaction commits, so two concurrent confirmations touching the same two variants in opposite order would deadlock (MySQL aborts one with error 1213 / SQLSTATE `40001`, surfacing as a spurious confirmation failure on a legitimate order). Sorting the items by `variant_id` in both methods makes every transaction acquire locks in the same global order, so the wait-for cycle cannot form. This is not optional — it is the reason a multi-item order is safe to confirm under concurrency, and it costs one `usort()` call. A deadlock that still escapes (with an unrelated statement) is retried by the caller's `DB::transaction(..., attempts: 2)` before being surfaced.
 
-If any item's update affects zero rows, the whole call reports `ok: false` and the enclosing transaction rolls back — so a multi-line order can never partially decrement. This is exactly §5.1's "a conditional update that only succeeds if sufficient stock remains… If insufficient stock remains at confirmation time, the confirmation must fail and the Admin/Manager must be notified instead of confirming an oversold order." Both functions must be called **inside** a caller-provided transaction; they never open their own.
+If any item's update affects zero rows, the whole call reports insufficient and the enclosing transaction rolls back — so a multi-line order can never partially decrement. This is exactly §5.1's "a conditional update that only succeeds if sufficient stock remains… If insufficient stock remains at confirmation time, the confirmation must fail and the Admin/Manager must be notified instead of confirming an oversold order." Both methods must be called **inside** a caller-provided `DB::transaction()`; they never open their own (they assert `DB::transactionLevel() > 0`).
 
 Both append an `audit_logs` row per variant (`entity_type = 'product_variant'`, `action = 'stock_decrement'` / `'stock_restore'`, previous and new quantity, order id, reason, actor).
 
-Manual stock edits via `PATCH /variants/:id/stock` also audit, with `action = 'stock_adjust'` and the supplied `reason`, so an unexplained inventory change is impossible to make.
+Manual stock edits via `PATCH /admin/catalogue/variants/{id}/stock` also audit, with `action = 'stock_adjust'` and the supplied `reason`, so an unexplained inventory change is impossible to make.
 
 ### Deletion semantics
 
@@ -317,59 +298,59 @@ Manual stock edits via `PATCH /variants/:id/stock` also audit, with `action = 's
 
 ## Frontend work
 
-Admin routes under `frontend/src/app/admin/catalogue/`, following the `design` skill's "Product Management" screen.
+Admin Blade views under `resources/views/admin/catalogue/`, following the `design` skill's "Product Management" screen.
 
 - **`/admin/catalogue/products`** — search input (44px), collapsed filter bar, paginated product list. Each row: 60×60 image, name (14px), price (14px `#DC143C`), stock ("15 in stock", 12px `#6B7280`), status badge, and an **Out of Stock** badge derived from `isOutOfStock` — never a stored status. Row height 80px, 12px padding, 1px `#E5E7EB` divider. A fixed 56×56 `+` button bottom-right (`#DC143C`).
-- **`/admin/catalogue/products/new`** and **`/[id]`** — form: name, category select, price, compare-at price, description textarea (120px min), weight, variants section, Active toggle, Featured toggle, images section (placeholder until spec 06). Save button full-width 48px. Labels above inputs at 12px/600; inputs 44px with a 2px `#DC143C` focus border and a 2px `#DC2626` error border with the message below.
-- Price, visibility, and stock controls are **hidden when the user lacks the corresponding permission** and, per the `frontend` skill §3, still render the backend's 403 gracefully if the action is somehow attempted — the UI gate is convenience, the backend check is the control.
+- **`/admin/catalogue/products/create`** and **`/admin/catalogue/products/{id}`** — form: name, category select, price, compare-at price, description textarea (120px min), weight, variants section (Alpine.js adds/removes variant rows), Active toggle, Featured toggle, images section (placeholder until spec 06). Save button full-width 48px. Labels above inputs at 12px/600; inputs 44px with a 2px `#DC143C` focus border and a 2px `#DC2626` error border with the message below.
+- Price, visibility, and stock controls are **hidden with `@can` when the user lacks the corresponding permission** and, per the `frontend` skill §3, still render the server's 403 gracefully if the action is somehow attempted — the UI gate is convenience, the backend check is the control.
 - **`/admin/catalogue/categories`** — tree list with reorder and Active toggle.
-- Every screen implements loading / empty / error / success states explicitly. Mobile-first at 375px, verified at 320px, no horizontal scroll, no multi-column forms on mobile.
+- Every screen implements empty / error / success states explicitly (and loading states for Alpine.js calls). Mobile-first at 375px, verified at 320px, no horizontal scroll, no multi-column forms on mobile.
 
 ## Security requirements
 
-- Every route enforces its §5.18 permission server-side via `requirePermission`; hiding an admin control is never the authorization (§5.15, §5.17). Price, visibility, and inventory are separately gated because that matrix lists them as separate rows.
-- Product descriptions and category descriptions pass through `sanitizeHtml` **before storage** (§11.6) — the storefront also escapes at render, since neither layer assumes the other sanitized.
-- Prices are `numeric(12,2)` and are only ever read from the database by the coupon engine (§8.14) and order creation (§3) — no client-supplied price is ever stored as authoritative or used in a calculation.
+- Every route enforces its §5.18 permission server-side via `can:` middleware; hiding an admin control is never the authorization (§5.15, §5.17). Price, visibility, and inventory are separately gated because that matrix lists them as separate rows.
+- Product descriptions and category descriptions pass through `HtmlSanitizer` **before storage** (§11.6) — Blade escapes every other value at render, since neither layer assumes the other sanitized.
+- Prices are `decimal(12,2)` and are only ever read from the database by the coupon engine (§8.14) and order creation (§3) — no client-supplied price is ever stored as authoritative or used in a calculation.
 - All list endpoints paginate (§11.4).
-- All input is validated by `.strict()` zod schemas; `slug` is server-generated and never accepted from the client, so a caller cannot claim another product's URL (§11.6).
+- All input is validated by Form Requests that reject unknown fields; `slug` is server-generated and never accepted from the client, so a caller cannot claim another product's URL (§11.6).
 - `stock_quantity >= 0` is a database `CHECK`, so no application bug can produce negative inventory.
 - Every stock change and every price change appends an audit row with actor, previous and new values, and a reason (§5.15 rule 10).
-- No Supabase credential or service-role key reaches the admin frontend bundle.
+- No database credential or secret is passed to any admin view or script.
 
 ## Data integrity / idempotency
 
-- **Atomic check-and-decrement (§5.1).** The conditional `UPDATE` is the only decrement path; two concurrent confirmations for the last unit of a variant cannot both succeed, because the second one's `WHERE stock_quantity >= $qty` matches zero rows. This is the primitive spec 12's `CONFIRMED` transition depends on and the reason an oversold order is structurally impossible.
+- **Atomic check-and-decrement (§5.1).** The conditional `UPDATE` is the only decrement path; two concurrent confirmations for the last unit of a variant cannot both succeed, because the second one's `WHERE stock_quantity >= ?` matches zero rows. This is the primitive spec 12's `CONFIRMED` transition depends on and the reason an oversold order is structurally impossible.
 - **All-or-nothing multi-line decrement.** A failure on any line aborts the whole call, so an order never partially reserves inventory.
-- **Restoration is one uniform rule (§5.1).** `restoreStock` is a single function invoked by the state-transition handler for *any* entry into `CANCELLED` or `RETURNED` from a state at or after `CONFIRMED` — not a per-transition special case. Spec 12 wires it; this slice guarantees there is exactly one implementation to wire.
+- **Restoration is one uniform rule (§5.1).** `restoreStock()` is a single method invoked by the state-transition handler for *any* entry into `CANCELLED` or `RETURNED` from a state at or after `CONFIRMED` — not a per-transition special case. Spec 12 wires it; this slice guarantees there is exactly one implementation to wire.
 - **Slug uniqueness** is a database constraint, so concurrent creates cannot collide.
-- **One primary image per product** is a partial unique index, not application discipline.
+- **One primary image per product** is a unique index on a generated column, not application discipline.
 - **Referenced catalogue rows are never deleted**, preserving historical order accuracy in the same spirit as §8.23's coupon snapshot rule.
 
 ## Acceptance criteria
 
-1. `npm run migrate` applies `0005_catalogue.sql` idempotently.
-2. `POST /api/admin/catalogue/products` as Admin creates a product with generated slug; creating a second product with the same name yields a distinct slug (`-2`).
+1. `php artisan migrate` applies the catalogue migration; re-running changes nothing.
+2. `POST /admin/catalogue/products` as Admin creates a product with generated slug; creating a second product with the same name yields a distinct slug (`-2`).
 3. A new product defaults to `status = 'INACTIVE'` and does not appear in any storefront-facing query (verified again in spec 07).
-4. `PATCH /products/:id/visibility` as a Manager returns 200 (that row is `Yes` for Manager), while `DELETE /products/:id` as a Manager without `product.delete` (an `Assigned` row) returns 403 and returns 200 once the permission is granted.
-5. Setting `isFeatured: true` on an `INACTIVE` product succeeds — the two fields are independent (§5.1 note).
-6. `GET /products/:id` for a product whose variants all have `stock_quantity = 0` returns `isOutOfStock: true`; no column named `out_of_stock` exists in the schema (`\d products` confirms).
+4. `PATCH /admin/catalogue/products/{id}/visibility` as a Manager succeeds (that row is `Yes` for Manager), while `DELETE /admin/catalogue/products/{id}` as a Manager without `product.delete` (an `Assigned` row) returns 403 and returns 200 once the permission is granted.
+5. Setting `is_featured` on an `INACTIVE` product succeeds — the two fields are independent (§5.1 note).
+6. The admin product page for a product whose variants all have `stock_quantity = 0` shows `isOutOfStock = true`; no column named `out_of_stock` exists in the schema (`Schema::hasColumn('products', 'out_of_stock')` is false).
 7. Restocking one variant flips `isOutOfStock` to `false` with no status write.
-8. `decrementStock([{variantId, quantity: 3}])` against a variant with 5 units leaves 2 and returns `ok: true`.
-9. `decrementStock` against a variant with 2 units requesting 3 returns `ok: false` with `available: 2, requested: 3`, and the stored quantity is **unchanged**.
-10. Two concurrent `decrementStock` calls each requesting the last unit: exactly one returns `ok: true`, the other returns `ok: false`, and final stock is 0 — never −1.
-11. A two-line `decrementStock` where the second line is short leaves **both** quantities unchanged.
-12. `restoreStock` returns the quantity and appends an audit row with previous and new values.
-13. `PATCH /variants/:id/stock` without a `reason` returns 400.
+8. `decrementStock([['variant_id' => $v, 'quantity' => 3]], ...)` against a variant with 5 units leaves 2 and returns ok.
+9. `decrementStock()` against a variant with 2 units requesting 3 returns insufficient with `available: 2, requested: 3`, and the stored quantity is **unchanged**.
+10. Two concurrent `decrementStock()` calls (two DB connections) each requesting the last unit: exactly one returns ok, the other returns insufficient, and final stock is 0 — never −1.
+11. A two-line `decrementStock()` where the second line is short leaves **both** quantities unchanged.
+12. `restoreStock()` returns the quantity and appends an audit row with previous and new values.
+13. `PATCH /admin/catalogue/variants/{id}/stock` without a `reason` fails validation (400 / redirect with errors).
 14. Direct SQL `UPDATE product_variants SET stock_quantity = -1` is rejected by the `CHECK`.
-15. `DELETE /categories/:id` for a category containing products returns 409 `CATEGORY_NOT_EMPTY`.
+15. `DELETE /admin/catalogue/categories/{id}` for a category containing products returns 409 `CATEGORY_NOT_EMPTY`.
 16. Creating two variants of one product with the same attribute-value combination returns 409.
 17. A product description containing `<script>alert(1)</script>` is stored with the script stripped.
-18. `GET /products` returns a `pagination` block and never more than `pageSize` rows.
+18. `GET /admin/catalogue/products` is paginated and never shows more than `pageSize` rows.
 19. At 375px, the product list and editor render with no horizontal scroll and 44px-minimum controls.
 
 ## Tests required
 
-Per the `test` skill — §1 names stock decrement/restore explicitly as a state-machine-adjacent requirement; catalogue CRUD otherwise falls under §5's "standard coverage."
+Per the `test` skill — §1 names stock decrement/restore explicitly as a state-machine-adjacent requirement; catalogue CRUD otherwise falls under §5's "standard coverage." Folder `tests/spec-05-catalogue/`.
 
 1. **Atomic decrement under concurrency** (§5.1 "Stock decrement concurrency") — two simultaneous decrements of the last unit; exactly one succeeds, stock never negative. Run against a real database; a mocked data layer cannot exercise this.
 2. **Insufficient stock fails cleanly** (§5.1) — returns the shortfall, writes nothing, and reports enough detail for the Admin/Manager notification the PRD requires.
@@ -385,7 +366,7 @@ Per the `test` skill — §1 names stock decrement/restore explicitly as a state
 12. **Deletion guards** — non-empty category and referenced product both rejected.
 13. **Audit on stock and price changes** (§5.15 rule 10) — previous/new values, actor, and reason recorded.
 14. **Pagination** (§11.4) — the product list is bounded.
-15. **Deadlock-free lock ordering** — two concurrent `decrementStock` calls on the same two variants, each given its item list in the *opposite* order, both complete (one succeeding, or one failing on stock) with **no `40P01` deadlock error**. This is the test that would fail if the `variant_id` sort were ever dropped during implementation.
+15. **Deadlock-free lock ordering** — two concurrent `decrementStock()` calls (separate connections) on the same two variants, each given its item list in the *opposite* order, both complete (one succeeding, or one failing on stock) with **no MySQL 1213 deadlock error**. This is the test that would fail if the `variant_id` sort were ever dropped during implementation.
 
 ## Open questions / assumptions
 

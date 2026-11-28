@@ -21,8 +21,8 @@ After this slice the back-office reports on the business: sales and revenue tren
 
 - **01** — API conventions, pagination, errors.
 - **02** — `customers`, `audit_logs`.
-- **03** — `requireAuth('admin')`, `requirePermission`.
-- **04** — `authenticatedCeiling`.
+- **03** — `auth:admin`, permission gates (`can:`).
+- **04** — `auth-ceiling`.
 - **05** — products, variants, stock, categories.
 - **10** — `coupons`, `coupon_usages`.
 - **11** — `orders`, `order_items`, `payments`.
@@ -49,29 +49,29 @@ After this slice the back-office reports on the business: sales and revenue tren
 
 ## Database changes
 
-Migration file: `backend/migrations/0020_reporting.sql`
+Migration file: `database/migrations/2026_12_01_001700_create_reporting_tables.php`
 
 No new business tables. Reporting reads the operational tables; two additions keep §11.4's "no synchronous heavy work in the request path" satisfiable.
 
-### `report_daily_sales` — a materialized rollup
+### `report_daily_sales` — a rollup table
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
 | `day` | `date` | NOT NULL | PK |
-| `orders_placed` | `integer` | NOT NULL | |
-| `orders_confirmed` | `integer` | NOT NULL | |
-| `orders_delivered` | `integer` | NOT NULL | |
-| `orders_cancelled` | `integer` | NOT NULL | |
-| `orders_returned` | `integer` | NOT NULL | |
-| `gross_subtotal` | `numeric(14,2)` | NOT NULL | |
-| `total_discount` | `numeric(14,2)` | NOT NULL | |
-| `total_shipping` | `numeric(14,2)` | NOT NULL | |
-| `net_revenue` | `numeric(14,2)` | NOT NULL | Sum of `total_amount` over revenue-recognized orders |
-| `bkash_orders` / `cod_orders` | `integer` | NOT NULL | |
-| `coupon_orders` | `integer` | NOT NULL | |
-| `refreshed_at` | `timestamptz` | NOT NULL | |
+| `orders_placed` | `int` | NOT NULL | |
+| `orders_confirmed` | `int` | NOT NULL | |
+| `orders_delivered` | `int` | NOT NULL | |
+| `orders_cancelled` | `int` | NOT NULL | |
+| `orders_returned` | `int` | NOT NULL | |
+| `gross_subtotal` | `decimal(14,2)` | NOT NULL | |
+| `total_discount` | `decimal(14,2)` | NOT NULL | |
+| `total_shipping` | `decimal(14,2)` | NOT NULL | |
+| `net_revenue` | `decimal(14,2)` | NOT NULL | Sum of `total_amount` over revenue-recognized orders |
+| `bkash_orders` / `cod_orders` | `int` | NOT NULL | |
+| `coupon_orders` | `int` | NOT NULL | |
+| `refreshed_at` | `datetime(6)` | NOT NULL | |
 
-Refreshed by a scheduled task (the deployment's scheduler, not an in-process timer — §11.4). Only trend and long-range reports read it; point-in-time counts (pending verification, low stock, failed shipments) query live tables, because those must be current to be operationally useful.
+Refreshed by the Artisan command `reports:refresh`, run by Laravel's scheduler from the single cPanel cron entry (`hourly()` plus a nightly full-day pass, `withoutOverlapping()`), never an in-process timer (§11.4). The day boundary is the Asia/Dhaka calendar day computed from UTC timestamps (`CONVERT_TZ` is not used, because shared MySQL servers often lack the time-zone tables; the service computes the UTC start/end of each Dhaka day in PHP and queries `BETWEEN` them). Only trend and long-range reports read it; point-in-time counts (pending verification, low stock, failed shipments) query live tables, because those must be current to be operationally useful.
 
 ### Supporting indexes
 
@@ -85,14 +85,13 @@ Refreshed by a scheduled task (the deployment's scheduler, not an in-process tim
 
 ### Shared query contract
 
-Every report endpoint accepts the same bounded range parameters, validated by one shared schema:
+Every report route accepts the same bounded range parameters, validated by one shared Form Request (`ReportRangeRequest`):
 
-```ts
-type ReportRangeQuery = {
-  from: string;                                   // ISO date, required
-  to: string;                                     // ISO date, required
-  granularity?: 'day' | 'week' | 'month';         // trends only
-};
+```text
+ReportRangeRequest
+  from         required|date_format:Y-m-d
+  to           required|date_format:Y-m-d|after_or_equal:from   (span ≤ REPORT_MAX_RANGE_DAYS)
+  granularity  nullable|in:day,week,month                        (trends only)
 ```
 
 - `from` and `to` are required — no endpoint defaults to "all time," which would be an unbounded scan (§11.4).
@@ -111,7 +110,7 @@ All amounts come from `orders.total_amount`, the server-computed discounted tota
 
 ### Routes
 
-All under `/api/admin/reports`, all with `requireAuth('admin')` + `requirePermission('analytics.view')` + `rateLimit('authenticatedCeiling')`.
+All in `routes/admin.php` under `/admin/reports`, with `auth:admin` + `can:analytics.view` + `throttle:auth-ceiling`. The report pages are Blade views whose controllers call the same report services; each route below also answers JSON (for the Alpine.js range selector and the export button).
 
 | Method | Path | §5.9 group |
 | --- | --- | --- |
@@ -127,7 +126,7 @@ All under `/api/admin/reports`, all with `requireAuth('admin')` + `requirePermis
 | `GET` | `/shipments/summary` | Courier and Shipment |
 | `GET` | `/coupons/summary` | Coupons/Discounts |
 | `POST` | `/exports` | — |
-| `GET` | `/exports/:id` | — |
+| `GET` | `/exports/{id}` | — |
 
 `analytics.view` is `Assigned` for Manager (§5.18), so a Manager without the grant receives 403 on every one of these — §5.9's "Analytics should respect the permissions assigned to each role."
 
@@ -135,7 +134,8 @@ The dashboard summary from spec 13 stays gated on `dashboard.view` (Yes/Yes), be
 
 ### Report shapes
 
-```ts
+```text
+(field: type notation for the arrays the report services return to the views and JSON)
 type SalesSummary = {
   range: { from: string; to: string };
   deliveredRevenue: number;        // recognized (order_status = DELIVERED)
@@ -206,9 +206,9 @@ type CouponsSummary = {            // §5.9 Coupons/Discounts, §8.29–8.30
 
 §11.4 forbids synchronous report generation that "a burst of requests can exhaust server resources," so CSV export is asynchronous:
 
-1. `POST /exports` with a report name and range → creates a job row, returns `202` with an id.
-2. A worker generates the CSV and uploads it to a **private** Supabase Storage bucket (spec 06's pipeline).
-3. `GET /exports/:id` returns the status and, when complete, a short-lived signed URL.
+1. `POST /admin/reports/exports` with a report name and range → creates a `report_exports` row (`PENDING`), dispatches `App\Jobs\GenerateReportExport` onto the database queue, returns `202` with an id.
+2. The cron-driven `queue:work --stop-when-empty` run picks the job up (normally within a minute), streams the CSV in chunks (`lazyById()`, bounded by `REPORT_EXPORT_MAX_ROWS`) to the **private** disk (spec 06's storage service), and marks the row `READY` (or `FAILED` with a message). Each job is sized to finish well inside one cron cycle and PHP's time limit.
+3. `GET /admin/reports/exports/{id}` returns the status and, when complete, a short-lived temporary signed download URL (`REPORT_EXPORT_URL_TTL_SEC`).
 
 The generating query is the same one the report endpoint uses, so an export can never disagree with what the screen showed.
 
@@ -231,7 +231,7 @@ The generating query is the same one the report endpoint uses, so an export can 
 
 ### Contract additions (decided — resolve the frontend gaps)
 
-```ts
+```text
 type ReportMeta = { computedAt: string; rollupRefreshedAt: string | null;
                     revenueRecognition: 'ORDER_STATUS_DELIVERED' };       // present on every report response
 
@@ -252,10 +252,10 @@ type StockRow = { productId: string; productName: string; variantId: string; var
 
 type CreateExportRequest = { report: ReportName; from: string; to: string };           // 202 { id, status: 'PENDING' }
 type ExportStatus = { id: string; status: 'PENDING' | 'READY' | 'FAILED';
-                      downloadUrl?: string; expiresAt?: string; errorMessage?: string };  // GET /exports/:id; a fresh URL on each READY read
+                      downloadUrl?: string; expiresAt?: string; errorMessage?: string };  // GET /exports/{id}; a fresh URL on each READY read
 ```
 
-- **`GET /api/admin/reports/config`** (`analytics.view`) → `{ maxRangeDays: number; timezone: 'Asia/Dhaka' }`. The range cap is therefore never hard-coded in the client.
+- **`GET /admin/reports/config`** (`analytics.view`) → `{ maxRangeDays: number; timezone: 'Asia/Dhaka' }`. The range cap is therefore never hard-coded in the client.
 - **Time zone**: report days and `from`/`to` boundaries are **Asia/Dhaka calendar days**, stated once here and applied by every query and by `report_daily_sales.day`.
 - **Sorting**: `sort` + `order=asc|desc`; allowlists — by-product and `/products/performance`: `unitsSold | revenue | orderCount` (default `unitsSold desc`); `/products/stock`: `stockQuantity | productName`; by-category: `revenue | unitsSold`. Any other key → `400 VALIDATION_ERROR`.
 - Every list-shaped report includes the spec 01 `pagination` block.
@@ -283,9 +283,9 @@ The bullets above stay as the behavioural summary. This section pins the report 
 
 #### Pages and access
 
-All pages are under the back-office shell (`app/admin/(shell)/layout.tsx`) and require **`analytics.view`** (`Assigned` for Manager, §5.18).
+All pages extend `layouts/admin.blade.php` and require **`analytics.view`** (`Assigned` for Manager, §5.18) through the route group's `can:` middleware.
 
-| Route | Report group | Endpoints |
+| Route | Report group | Data (report service methods / JSON routes) |
 | --- | --- | --- |
 | `/admin/reports` | redirects to `/admin/reports/sales` | — |
 | `/admin/reports/sales` | Sales | `/sales/summary`, `/sales/trend`, `/sales/by-product`, `/sales/by-category` |
@@ -296,9 +296,9 @@ All pages are under the back-office shell (`app/admin/(shell)/layout.tsx`) and r
 | `/admin/reports/shipments` | Courier and Shipment | `/shipments/summary` |
 | `/admin/reports/coupons` | Coupons / Discounts | `/coupons/summary` |
 
-(all paths are under `/api/admin/reports`.) A shared `app/admin/(shell)/reports/layout.tsx` hosts the group tabs and the range selector. A "Reports" entry is added to `ADMIN_NAV_ITEMS` (`lib/admin/nav.ts`) with `requires: 'analytics.view'`. The spec-13 dashboard at `/admin` stays gated on `dashboard.view` and is not part of this slice.
+(all paths are under `/admin/reports`.) A shared Blade partial `admin/reports/partials/tabs.blade.php` hosts the group tabs and the range selector. A "Reports" entry is added to the admin layout navigation inside `@can('analytics.view')`. The spec-13 dashboard at `/admin` stays gated on `dashboard.view` and is not part of this slice.
 
-**Backend 403** (a Manager without the grant, which the nav hides but a direct URL reaches): each page shows a full-page "You do not have access to reports." state; no chart, table or export control renders. A `403` on `POST /exports` shows the same message inline. `401` is handled by the shell's redirect to `/admin/login`.
+**Server 403** (a Manager without the grant, which the nav hides but a direct URL reaches): each page shows a full-page "You do not have access to reports." state; no chart, table or export control renders. A `403` on `POST /admin/reports/exports` shows the same message inline. An unauthenticated request is redirected to `/admin/login` by `auth:admin`.
 
 #### Shared range state
 
@@ -306,25 +306,25 @@ All pages are under the back-office shell (`app/admin/(shell)/layout.tsx`) and r
 
 #### Components
 
-All under `frontend/src/components/admin/reports/` (new) unless stated; data hooks in `lib/admin/reports.ts` (new: types mirrored from the spec, plus a `useReport<T>(path, params)` hook built on `apiGet`/`apiList` with an `AbortController`).
+All under `resources/views/components/admin/reports/` unless stated. Pages are server-rendered from the report services; Alpine.js is used only for the range selector's Custom inputs, the export lifecycle and the Load-more/paging links.
 
-| Component | Props | Reuses | Purpose |
+| Component | Attributes | Reuses | Purpose |
 | --- | --- | --- | --- |
-| `ReportRangeSelector` | `value: { from; to; granularity? }`, `showGranularity: boolean`, `onChange` | `SelectField`, `FormField`, `Button` (`components/admin/*`) | Preset chips (Today, 7 days, 30 days, This month, Custom) + two date inputs + an **Apply** button for Custom. |
-| `ReportHeader` | `title`, `computedAt`, `refreshedAt?`, `exportKey` | `ExportButton` | Title, the freshness line, the export control. |
-| `MetricCard` | `label`, `value: string`, `hint?` | — | Label 12px grey, value 18–24px bold, optional one-line meaning. |
-| `MetricCardRow` | `children` | — | 60%-width cards scrolling horizontally on mobile; a grid from `md`. |
-| `ReportTable<T>` | `columns`, `rows`, `caption`, `emptyText` | — | A real `<table>` from `md`; **stacked cards** below `md` (one card per row, label/value pairs). |
-| `ReportPagination` | `pagination: { page; pageSize; total; totalPages }`, `onPage` | — | Prev/Next + "Page x of y", 48px buttons (same pattern as `OrderHistoryList`). |
-| `TrendChart` | `points`, `measure`, `granularity` | — | One-series line chart, hand-built SVG (see Charts). |
-| `ShareBar` | `segments: Array<{ label; count }>` | — | Proportion bar for the registered-vs-guest split. |
-| `BarList` | `items: Array<{ label; count }>` | — | Horizontal bars for distributions (orders by status, shipments by status). |
-| `ExportButton` | `report: string`, `range` | `Button` | Async export lifecycle. |
-| `ReportState` | `phase`, `message`, `onRetry` | — | Loading / error / empty wrapper used by every screen. |
+| `<x-admin.reports.range-selector>` | `from`, `to`, `granularity`, `showGranularity` | `<x-form.select>`, `<x-form.input>`, `<x-admin.button>` | Preset chips (Today, 7 days, 30 days, This month, Custom) + two date inputs + an **Apply** button for Custom. |
+| `<x-admin.reports.header>` | `title`, `computedAt`, `refreshedAt`, `exportKey` | export button | Title, the freshness line, the export control. |
+| `<x-admin.reports.metric-card>` | `label`, `value: string`, `hint?` | — | Label 12px grey, value 18–24px bold, optional one-line meaning. |
+| `<x-admin.reports.metric-row>` | `children` | — | 60%-width cards scrolling horizontally on mobile; a grid from `md`. |
+| `<x-admin.reports.table>` | `columns`, `rows`, `caption`, `emptyText` | — | A real `<table>` from `md`; **stacked cards** below `md` (one card per row, label/value pairs). |
+| `<x-admin.reports.pagination>` | the paginator | — | Prev/Next + "Page x of y", 48px buttons (Laravel paginator links styled with the design tokens). |
+| `<x-admin.reports.trend-chart>` | `points`, `measure`, `granularity` | — | One-series line chart, hand-built SVG (see Charts). |
+| `<x-admin.reports.share-bar>` | `segments: Array<{ label; count }>` | — | Proportion bar for the registered-vs-guest split. |
+| `<x-admin.reports.bar-list>` | `items: Array<{ label; count }>` | — | Horizontal bars for distributions (orders by status, shipments by status). |
+| `<x-admin.reports.export-button>` (Alpine.js) | `report`, `from`, `to` | `<x-admin.button>` | Async export lifecycle. |
+| `<x-admin.reports.state>` | `phase`, `message`, `onRetry` | — | Loading / error / empty wrapper used by every screen. |
 
-`lib/account.ts` supplies `orderStatusLabel`, `paymentStatusLabel`, `shipmentStatusLabel`, `formatMoney`, `formatDate`. `formatMoney` currently drops decimals; add an optional `{ decimals: 2 }` so report tables render `৳ 1,500.00` (design skill) while existing callers are unchanged — one helper, not a second formatter. Dates render `DD MMM YYYY`.
+The shared PHP helpers supply the status labels (`status_label()`), `formatBdt()` (with an optional 2-decimal mode so report tables render `৳ 1,500.00`, design skill — one helper, not a second formatter) and the date helper. Dates render `DD MMM YYYY`.
 
-No charting library is added (CLAUDE.md: no new technology). Charts are inline SVG per the `dataviz` skill's HTML/SVG method.
+No charting library is added (CLAUDE.md: no new technology). Charts are server-rendered inline SVG in Blade, per the `dataviz` skill's HTML/SVG method.
 
 #### Range selector rules
 
@@ -366,7 +366,7 @@ Each screen has a `ReportHeader` (title, "Computed {computedAt}", and "Trend dat
 
 #### Export
 
-`ExportButton` per report group (Sales also per sub-report). Lifecycle: **Export CSV** → `POST /api/admin/reports/exports` with the report name and current range → `202` with an id → the button becomes "Preparing export…" (disabled, `aria-busy`) and `GET /api/admin/reports/exports/:id` is polled every 3 s while the response is `{ status: 'PENDING' }`, stopping after 5 minutes with "This is taking longer than expected. Try again later." On completion it becomes a **Download CSV** link to the signed URL (`rel="noopener"`), with "This link expires shortly." If the link has expired, **Get new link** re-calls `GET /exports/:id`. `404` → "That export is no longer available." One export per report at a time (the button is disabled while one is pending); the poll is cancelled when the user leaves the page or changes the range.
+`<x-admin.reports.export-button>` per report group (Sales also per sub-report). Lifecycle: **Export CSV** → `POST /admin/reports/exports` with the report name and current range → `202` with an id → the button becomes "Preparing export…" (disabled, `aria-busy`) and `GET /admin/reports/exports/{id}` is polled every 3 s while the response is `{ status: 'PENDING' }`, stopping after 5 minutes with "This is taking longer than expected. Try again later." On completion it becomes a **Download CSV** link to the signed URL (`rel="noopener"`), with "This link expires shortly." If the link has expired, **Get new link** re-calls `GET /exports/:id`. `404` → "That export is no longer available." One export per report at a time (the button is disabled while one is pending); the poll is cancelled when the user leaves the page or changes the range.
 
 #### States (every screen and widget)
 
@@ -401,13 +401,14 @@ None. This is internal reporting; spec 18 introduces no event here, and the `/ad
 - Hide a report from the nav as the only access control (the backend 403 is the control).
 - Poll anything other than an export's status; auto-refresh reports.
 
-#### Existing code to reconcile
 
-None of this exists yet (`/admin/reports` and `ADMIN_NAV_ITEMS` have no reports entry). The pieces to reuse are `apiClient.ts` (`apiGet`, `apiList` → `{ data, pagination }`), `useAdminSession`, the admin form components, the label maps and `formatDate` in `lib/account.ts`, and the pagination pattern in `components/account/OrderHistoryList.tsx`.
+#### Conversion note
+
+The original Next.js build had no reports UI, so nothing needs reconciling. The Laravel pieces to reuse are the admin layout, the form components, the status label map, `formatBdt()`, and the paginator styling.
 
 #### Backend gaps (all resolved — see Contract additions and Gap resolutions)
 
-1. **Response shapes are undefined** for `/sales/trend` (points and which measures), `/sales/by-product`, `/sales/by-category`, `/products/performance`, `/products/stock` (row fields), and for `POST /exports` / `GET /exports/:id` (request body, complete-state field names, failure state). This spec assumes the trend points mirror the `report_daily_sales` columns (`day`, `ordersPlaced`, `ordersConfirmed`, `ordersDelivered`, `ordersCancelled`, `ordersReturned`, `grossSubtotal`, `totalDiscount`, `totalShipping`, `netRevenue`, `bkashOrders`, `codOrders`, `couponOrders`), and that the selector offers `netRevenue`, `ordersPlaced`, `ordersDelivered` and `totalDiscount`. These need confirming.
+1. **Response shapes are undefined** for `/sales/trend` (points and which measures), `/sales/by-product`, `/sales/by-category`, `/products/performance`, `/products/stock` (row fields), and for `POST /exports` / `GET /exports/{id}` (request body, complete-state field names, failure state). This spec assumes the trend points mirror the `report_daily_sales` columns (`day`, `ordersPlaced`, `ordersConfirmed`, `ordersDelivered`, `ordersCancelled`, `ordersReturned`, `grossSubtotal`, `totalDiscount`, `totalShipping`, `netRevenue`, `bkashOrders`, `codOrders`, `couponOrders`), and that the selector offers `netRevenue`, `ordersPlaced`, `ordersDelivered` and `totalDiscount`. These need confirming.
 2. **No product id is specified** in the product reports, so rows cannot link to the product editor; likewise no coupon id for linking `topCoupons` rows.
 3. **Export report names are not enumerated** (the request takes "a report name"), and a failed export has no defined status.
 4. **The range cap (`REPORT_MAX_RANGE_DAYS`) is not exposed to the client**; the frontend mirrors the default 366 and relies on the backend error if it drifts.
@@ -442,7 +443,7 @@ None of this exists yet (`/admin/reports` and `ADMIN_NAV_ITEMS` have no reports 
 - **Mandatory pagination** on every list-shaped report (§11.4).
 - **Bounded ranges** — required `from`/`to` with a maximum span, so no request can trigger an unbounded scan (§11.4).
 - **Asynchronous exports** (§11.4) — no synchronous heavy generation in a request handler.
-- **Export files are private** — stored in a private bucket and released through a short-lived signed URL scoped to the requester (spec 06).
+- **Export files are private** — stored on the private disk and released through a short-lived temporary signed URL scoped to the requester (spec 06).
 - **Parameterized queries throughout**; no user input is concatenated into SQL, including sort keys, which are mapped through an allowlist (§11.6, `security` §6).
 - **Rate limiting** under the authenticated ceiling (§11.3).
 - **Reports never write** — every endpoint is read-only, so no reporting path can affect an order, a status, or a stock level.
@@ -460,7 +461,7 @@ None of this exists yet (`/admin/reports` and `ADMIN_NAV_ITEMS` have no reports 
 
 ## Acceptance criteria
 
-1. `GET /api/admin/reports/sales/summary?from=…&to=…` as Admin returns delivered revenue, pipeline value, cancelled value, orders delivered, AOV, total discount, and total shipping.
+1. `GET /admin/reports/sales/summary?from=…&to=…` as Admin returns delivered revenue, pipeline value, cancelled value, orders delivered, AOV, total discount, and total shipping.
 2. The same request as a Manager **without** `analytics.view` returns 403; granting it returns 200 (§5.18's `Assigned` row).
 3. Omitting `from` or `to` returns 400; a range longer than the cap returns `400 RANGE_TOO_LARGE`.
 4. `deliveredRevenue` equals the sum of `total_amount` over `DELIVERED` orders in the range — verified against a direct SQL query.
@@ -477,7 +478,7 @@ None of this exists yet (`/admin/reports` and `ADMIN_NAV_ITEMS` have no reports 
 15. `coupons/summary` reports usage against each coupon's limit in the §8.29 form, total discount given, and coupon vs. non-coupon order counts.
 16. No coupon report exposes a customer name, phone, or email — only `distinctCustomers` as a count (§8.30).
 17. No report response contains a Transaction ID, payment-proof reference, risk-check result, or customer contact detail (asserted against the serialized payloads).
-18. `POST /exports` returns `202` immediately and does not block; the CSV appears via `GET /exports/:id` once complete, through a signed URL that expires.
+18. `POST /exports` returns `202` immediately and does not block; the CSV appears via `GET /admin/reports/exports/{id}` once the queue has run, through a signed URL that expires.
 19. An export file is not publicly readable, and another admin cannot fetch a colleague's export by id.
 20. A trend response carries `refreshedAt` from the rollup; a point-in-time count carries `computedAt` from the live query.
 21. Re-running the rollup refresh produces identical rows (idempotent recomputation).
@@ -513,6 +514,6 @@ Per the `test` skill §5 — reporting is read-only and lower-risk than the stat
 2. **"Failed orders."** §5.9's Orders group lists "Failed orders," but the §5.21 order-status enum has no `FAILED` value. *Assumption:* it means orders whose **shipment** failed — `CREATION_FAILED` or `DELIVERY_FAILED` — reported as `failedShipments` and labelled as such, rather than inventing an order status the state machine does not have (that enum is authoritative and §5.21.10 forbids values outside it). **Flagged.**
 3. **"Courier performance information where available."** §5.9 hedges with "where available" and no PRD defines a metric. *Assumption:* delivered / failed / returned counts and a delivery success rate computed from them — all derivable from data the platform already holds, with no external provider metric invented.
 4. **"Returning customers."** §5.9 lists it without a definition. *Assumption:* customers with two or more orders all-time, counted over `customers` rows so guest references with repeat orders under one phone number are included (§2.9.4's reuse rule makes this meaningful for guests too).
-5. **Trend granularity and rollup refresh cadence.** Not specified. *Assumption:* day/week/month granularity, with the daily rollup refreshed hourly by the deployment's scheduler; `refreshed_at` is always surfaced so users can see how current a figure is.
+5. **Trend granularity and rollup refresh cadence.** Not specified. *Assumption:* day/week/month granularity, with the daily rollup refreshed hourly by Laravel's cron-driven scheduler (spec 23 H-1: on a plan limited to 15-minute cron this still holds); `refreshed_at` is always surfaced so users can see how current a figure is.
 6. **Export format.** §5.9 does not mention exports at all; §11.4 only constrains how any report generation must behave. *Assumption:* CSV export is included because a reports module without one is of limited practical use, and that section's explicit mention of "report/export generation" implies exports were anticipated. It is built asynchronously precisely to satisfy that clause. **Flagged as an addition beyond the literal PRD text** — if unwanted, removing it costs nothing elsewhere.
 7. **Charting library.** CLAUDE.md §2 fixes the stack but does not address libraries. *Assumption:* a lightweight charting library, or hand-rendered SVG, constrained to the documented palette with no gradients or decorative effects per the `design` skill. Each chart is paired with a table so the data is accessible and colour is never the sole carrier of meaning.

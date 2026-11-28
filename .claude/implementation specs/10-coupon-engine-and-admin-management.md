@@ -37,9 +37,9 @@ After this slice the coupon system exists end to end except for its consumption 
 ## Depends on
 
 - **01** — API conventions, validation, errors, pagination.
-- **02** — `customers` (the per-customer identity for §8.8), `users` (audit actors), `withTransaction`, `audit_logs`.
-- **03** — `requireAuth('admin')`, `requirePermission`, the seeded coupon permission rows.
-- **04** — `couponValidate` limiter, `authenticatedCeiling`.
+- **02** — `customers` (the per-customer identity for §8.8), `users` (audit actors), `DB::transaction()`, `audit_logs`.
+- **03** — `auth:admin`, permission gates, the seeded coupon permission rows.
+- **04** — `coupon-validate` limiter, `auth-ceiling`.
 - **05** — `products`, `categories` (referenced by the eligibility join tables).
 - **09** — `resolveCartForPricing()`, which supplies the priced lines every calculation here runs on.
 
@@ -65,15 +65,17 @@ After this slice the coupon system exists end to end except for its consumption 
 
 ## Database changes
 
-Migration file: `backend/migrations/0010_coupons.sql`
+Migration file: `database/migrations/2026_12_01_000800_create_coupon_tables.php`
 
 ### Enums
 
-```sql
-CREATE TYPE discount_type AS ENUM ('PERCENTAGE','FIXED_AMOUNT');
-CREATE TYPE coupon_status AS ENUM ('DRAFT','ACTIVE','DISABLED');
-CREATE TYPE customer_eligibility AS ENUM ('ALL_CUSTOMERS','REGISTERED_CUSTOMERS_ONLY','SPECIFIC_CUSTOMER');
-CREATE TYPE product_eligibility AS ENUM ('ALL_PRODUCTS','SPECIFIC_PRODUCTS','SPECIFIC_CATEGORIES');
+Value sets are `varchar(32)` columns with `CHECK` constraints and PHP backed enums (MySQL has no named enum types):
+
+```php
+enum DiscountType: string        { case PERCENTAGE = 'PERCENTAGE'; case FIXED_AMOUNT = 'FIXED_AMOUNT'; }
+enum CouponStatus: string        { case DRAFT = 'DRAFT'; case ACTIVE = 'ACTIVE'; case DISABLED = 'DISABLED'; }
+enum CustomerEligibility: string { case ALL_CUSTOMERS = 'ALL_CUSTOMERS'; case REGISTERED_CUSTOMERS_ONLY = 'REGISTERED_CUSTOMERS_ONLY'; case SPECIFIC_CUSTOMER = 'SPECIFIC_CUSTOMER'; }
+enum ProductEligibility: string  { case ALL_PRODUCTS = 'ALL_PRODUCTS'; case SPECIFIC_PRODUCTS = 'SPECIFIC_PRODUCTS'; case SPECIFIC_CATEGORIES = 'SPECIFIC_CATEGORIES'; }
 ```
 
 `coupon_status` has exactly three values. **`EXPIRED` is deliberately absent** — §8.6 states it "is intentionally not a value of `status`", because a stored expiry would need a background job to flip it and could drift from server time.
@@ -82,30 +84,31 @@ CREATE TYPE product_eligibility AS ENUM ('ALL_PRODUCTS','SPECIFIC_PRODUCTS','SPE
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `code` | `text` | NOT NULL | — | Stored already trimmed and uppercased (§8.4a) |
-| `name` | `text` | NOT NULL | — | |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `code` | `varchar(64)` | NOT NULL | — | Stored already trimmed and uppercased (§8.4a) |
+| `code_normalized` | `varchar(64)` | — | generated | `AS (UPPER(TRIM(code))) STORED`; unique (see Constraints) |
+| `name` | `varchar(150)` | NOT NULL | — | |
 | `description` | `text` | NULL | — | |
-| `discount_type` | `discount_type` | NOT NULL | — | §8.4b |
-| `discount_value` | `numeric(12,2)` | NOT NULL | — | Percent, or BDT amount |
-| `minimum_order_amount` | `numeric(12,2)` | NULL | — | §8.10 |
-| `maximum_discount_amount` | `numeric(12,2)` | NULL | — | §8.10, PERCENTAGE only |
-| `starts_at` | `timestamptz` | NOT NULL | — | §8.5 |
-| `expires_at` | `timestamptz` | NOT NULL | — | §8.5 |
-| `usage_limit` | `integer` | NULL | — | NULL = unlimited (§8.8) |
-| `usage_count` | `integer` | NOT NULL | `0` | Denormalized counter (§8.24a) |
-| `per_customer_limit` | `integer` | NULL | — | NULL = unlimited |
-| `customer_eligibility` | `customer_eligibility` | NOT NULL | `'ALL_CUSTOMERS'` | §8.13 default |
-| `eligible_customer_id` | `uuid` | NULL | — | FK → `customers(id)`; only for `SPECIFIC_CUSTOMER` |
-| `product_eligibility` | `product_eligibility` | NOT NULL | `'ALL_PRODUCTS'` | §8.12 |
-| `status` | `coupon_status` | NOT NULL | `'DRAFT'` | §8.6 |
-| `is_archived` | `boolean` | NOT NULL | `false` | §8.9 |
-| `created_by` / `updated_by` | `uuid` | NULL | — | FK → `users(id)` (§8.24 audit) |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL | `now()` | |
+| `discount_type` | `varchar(32)` | NOT NULL | — | §8.4b; `DiscountType` |
+| `discount_value` | `decimal(12,2)` | NOT NULL | — | Percent, or BDT amount |
+| `minimum_order_amount` | `decimal(12,2)` | NULL | — | §8.10 |
+| `maximum_discount_amount` | `decimal(12,2)` | NULL | — | §8.10, PERCENTAGE only |
+| `starts_at` | `datetime(6)` | NOT NULL | — | §8.5, UTC |
+| `expires_at` | `datetime(6)` | NOT NULL | — | §8.5, UTC (`datetime`, not `timestamp`, so dates after 2038 are valid) |
+| `usage_limit` | `int` | NULL | — | NULL = unlimited (§8.8) |
+| `usage_count` | `int unsigned` | NOT NULL | `0` | Denormalized counter (§8.24a) |
+| `per_customer_limit` | `int` | NULL | — | NULL = unlimited |
+| `customer_eligibility` | `varchar(32)` | NOT NULL | `'ALL_CUSTOMERS'` | §8.13 default |
+| `eligible_customer_id` | `char(36)` | NULL | — | FK → `customers(id)`; only for `SPECIFIC_CUSTOMER` |
+| `product_eligibility` | `varchar(32)` | NOT NULL | `'ALL_PRODUCTS'` | §8.12 |
+| `status` | `varchar(32)` | NOT NULL | `'DRAFT'` | §8.6; `CouponStatus` |
+| `is_archived` | `tinyint(1)` | NOT NULL | `0` | §8.9 |
+| `created_by` / `updated_by` | `char(36)` | NULL | — | FK → `users(id)` (§8.24 audit) |
+| `created_at` / `updated_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
 
 Constraints:
 
-- **`CREATE UNIQUE INDEX coupons_code_unique ON coupons (upper(btrim(code)));`** — §8.4a's "unique index on the normalized column… at the database level, not only in application code." Expressing it on `upper(btrim(code))` means the constraint holds even if an application path ever forgot to normalize.
+- **`UNIQUE (code_normalized)`** on the stored generated column `UPPER(TRIM(code))` — §8.4a's "unique index on the normalized column… at the database level, not only in application code." MariaDB has no functional indexes, so the generated column carries the expression; the constraint still holds even if an application path ever forgot to normalize.
 - `CHECK (expires_at > starts_at)`.
 - `CHECK (discount_value > 0)`.
 - `CHECK (discount_type <> 'PERCENTAGE' OR discount_value <= 100)`.
@@ -118,12 +121,12 @@ Constraints:
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `coupon_id` | `uuid` | NOT NULL | FK → `coupons(id)` ON DELETE RESTRICT |
-| `order_id` | `uuid` | NOT NULL | FK added in spec 11 when `orders` exists |
-| `customer_id` | `uuid` | NOT NULL | FK → `customers(id)`; **NOT NULL** per §8.24b — every order has a customer reference, guest or registered |
-| `discount_amount` | `numeric(12,2)` | NOT NULL | The amount actually applied |
-| `used_at` | `timestamptz` | NOT NULL | `now()` |
+| `id` | `char(36)` | NOT NULL | PK |
+| `coupon_id` | `char(36)` | NOT NULL | FK → `coupons(id)` ON DELETE RESTRICT |
+| `order_id` | `char(36)` | NOT NULL | FK added in spec 11 when `orders` exists |
+| `customer_id` | `char(36)` | NOT NULL | FK → `customers(id)`; **NOT NULL** per §8.24b — every order has a customer reference, guest or registered |
+| `discount_amount` | `decimal(12,2)` | NOT NULL | The amount actually applied |
+| `used_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` |
 
 - `UNIQUE (order_id)` — §8.17 permits one coupon per order, so one usage row per order; this also makes a duplicated order-creation attempt structurally unable to double-record.
 - Index on `(coupon_id, customer_id)` — backs the per-customer count, which §8.24b requires be computed by **counting rows here**, not by a second denormalized counter.
@@ -133,8 +136,8 @@ Constraints:
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `coupon_id` | `uuid` | NOT NULL | FK → `coupons(id)` ON DELETE CASCADE |
-| `product_id` / `category_id` | `uuid` | NOT NULL | FK → the existing catalogue tables |
+| `coupon_id` | `char(36)` | NOT NULL | FK → `coupons(id)` ON DELETE CASCADE |
+| `product_id` / `category_id` | `char(36)` | NOT NULL | FK → the existing catalogue tables |
 
 PK on the pair. Created now and left unused in v1 per §8.12's "part of the data model (so the schema does not need to change later) but optional to implement in the first release" and the `database` skill §3's instruction not to omit these columns just because the feature is deferred.
 
@@ -142,21 +145,19 @@ PK on the pair. Created now and left unused in v1 per §8.12's "part of the data
 
 ### The validation engine — one function, seven ordered checks
 
-`services/coupon/validateCoupon.ts` is the only implementation. Both the preview endpoint and spec 11's order creation call it; §8.20 requires guest and registered to share one function with internal branches, not two implementations.
+`App\Services\Coupons\CouponValidator::validate()` is the only implementation. Both the preview route and spec 11's order creation call it; §8.20 requires guest and registered to share one function with internal branches, not two implementations.
 
-```ts
-type CouponValidationInput = {
-  code: string;
-  lines: Array<{ variantId: string; productId: string; categoryId: string;
-                 quantity: number; unitPrice: number; lineTotal: number }>;  // from resolveCartForPricing
-  customer: { customerId: string | null; isRegistered: boolean } | null;
-  now: Date;                       // server time only (§8.5)
-};
+```text
+CouponValidationInput (readonly value object)
+  code
+  lines      [{ variant_id, product_id, category_id, quantity, unit_price, line_total }]  from resolveCartForPricing()
+  customer   { customer_id: ?string, is_registered: bool } | null
+  now        CarbonImmutable — server time only (§8.5), injected so tests can pin it
 
-type CouponValidationResult =
-  | { valid: true; couponId: string; code: string; discountType: DiscountType;
-      discountValue: number; eligibleSubtotal: number; discountAmount: number; message: string }
-  | { valid: false; message: string };   // one of §8.22's exact strings
+CouponValidationResult
+  valid: true  → coupon_id, code, discount_type (DiscountType), discount_value,
+                 eligible_subtotal, discount_amount, message
+  valid: false → message   (one of §8.22's exact strings)
 ```
 
 Evaluation order — **exactly §8.6's list, stopping at the first failure**, so that a coupon failing several conditions always returns the message of the earliest one rather than an arbitrary choice:
@@ -178,9 +179,9 @@ Notes that follow directly from the PRD:
 - Steps 0 and 1 return the **same** message, which is why a `DISABLED` or archived coupon is indistinguishable from a nonexistent one (§8.22, §8.28).
 - `DRAFT` fails step 1 and therefore also returns `Invalid coupon code.`
 - Expiry at step 2 is computed from `now` versus `expires_at` — nothing reads a stored `EXPIRED` value because none exists (§8.5, §8.6).
-- The per-customer count at step 4 is `SELECT count(*) FROM coupon_usages WHERE coupon_id = $1 AND customer_id = $2` (§8.24b), covering guests because a guest has a `customers` row keyed by phone (§8.8). At preview time a guest may not yet have supplied a phone number; in that case the check is skipped at preview and enforced at order creation, where the customer reference always exists, per the rule that this is "enforced… at order-creation time, not only at the 'Apply Coupon' preview step."
+- The per-customer count at step 4 is `CouponUsage::where('coupon_id', $c)->where('customer_id', $cust)->count()` (§8.24b), covering guests because a guest has a `customers` row keyed by phone (§8.8). At preview time a guest may not yet have supplied a phone number; in that case the check is skipped at preview and enforced at order creation, where the customer reference always exists, per the rule that this is "enforced… at order-creation time, not only at the 'Apply Coupon' preview step."
 - Step 5 rejects a guest on a `REGISTERED_CUSTOMERS_ONLY` coupon with its **specific** message, not a generic one, so the customer understands they may log in or pick another coupon (§8.13). This is the one eligibility failure §8.22 deliberately makes specific.
-- `now` is always the Express process's clock; no client-supplied timestamp reaches this function (§8.5).
+- `now` is always the Laravel server's clock; no client-supplied timestamp reaches this function (§8.5).
 
 ### The calculation chain (§8.14)
 
@@ -196,25 +197,22 @@ discountedSubtotal       = eligibleSubtotal − discount
 finalTotal               = discountedSubtotal + shipping        (shipping never discounted — §8.14c)
 ```
 
-All arithmetic uses decimal (`numeric`) semantics, never floating point. `round` is half-up to 2 decimals, and the discount is clamped so the discounted subtotal can never go below zero (§8.14b's "must never reduce the eligible merchandise subtotal below zero"). Shipping enters only at the final addition and is **never** an input to the discount — §8.14c makes this a default v1 rule.
+All arithmetic uses decimal semantics (`brick/math` `BigDecimal` on `decimal(12,2)` values), never PHP floats. `round` is half-up to 2 decimals, and the discount is clamped so the discounted subtotal can never go below zero (§8.14b's "must never reduce the eligible merchandise subtotal below zero"). Shipping enters only at the final addition and is **never** an input to the discount — §8.14c makes this a default v1 rule.
 
 This function does not know about shipping; it returns `eligibleSubtotal` and `discountAmount`, and spec 11 adds shipping. Keeping shipping out of the discount function makes §8.14c structurally true rather than conventionally true.
 
 ### `POST /api/coupons/validate` (§8.15a, §8.18)
 
-Public, no authentication (a guest has no session — §8.18), `rateLimit('couponValidate')` (§8.28, §11.3).
+Public, no authentication (a guest has no session login — §8.18), `throttle:coupon-validate` (§8.28, §11.3). The route is in the `web` group (JSON, called by Alpine.js from checkout) so it reads the cart cookie and is CSRF-protected.
 
-```ts
-type ValidateCouponRequest = {
-  code: string;
-  // Cart contents come from the server-side cart (spec 09) via the cart cookie/session.
-  // No prices, subtotals, or totals are accepted from the client (§8.15a, §8.16).
-};
+```text
+ValidateCouponRequest   code: required|string|max:64
+  (cart contents come from the server-side cart (spec 09) via the cart cookie/session;
+   no prices, subtotals, or totals are accepted from the client (§8.15a, §8.16))
 
-type ValidateCouponResponse =           // §8.18a
-  | { valid: true; couponCode: string; discountType: 'percentage' | 'fixed_amount';
-      discountAmount: number; eligibleSubtotal: number; message: string }
-  | { valid: false; message: string };
+ValidateCouponResponse  (§8.18a)
+  { valid: true,  couponCode, discountType: "percentage" | "fixed_amount", discountAmount, eligibleSubtotal, message }
+  { valid: false, message }
 ```
 
 The handler resolves the cart through spec 09's `resolveCartForPricing()` and calls the engine. §8.15a says the frontend sends "the coupon code plus the current cart contents (product/variant IDs and quantities — not client-computed prices or totals)"; because spec 09 already holds the cart server-side under the cart cookie, this implementation sends even less from the client — only the code — which satisfies the rule more strictly than the minimum.
@@ -225,41 +223,41 @@ The response never reveals remaining usage counts, the coupon's internal id, or 
 
 ### `recordCouponUsage()` — §8.25, called only by spec 11
 
-```ts
-// MUST be called inside the caller's order-creation transaction.
-recordCouponUsage(tx, input: {
-  couponId: string; orderId: string; customerId: string; discountAmount: number;
-  perCustomerLimit: number | null;
-}): Promise<{ ok: true } | { ok: false; reason: 'USAGE_LIMIT_REACHED' | 'PER_CUSTOMER_LIMIT_REACHED' }>;
+```php
+// App\Services\Coupons\CouponService — MUST be called inside the caller's order-creation DB::transaction().
+public function recordCouponUsage(string $couponId, string $orderId, string $customerId,
+                                  string $discountAmount, ?int $perCustomerLimit): UsageResult;
+// UsageResult::ok() | UsageResult::failed('USAGE_LIMIT_REACHED' | 'PER_CUSTOMER_LIMIT_REACHED')
 ```
 
 Implementation, exactly as §8.25 specifies:
 
-```sql
-UPDATE coupons
-   SET usage_count = usage_count + 1
- WHERE id = $1 AND (usage_limit IS NULL OR usage_count < usage_limit)
+```php
+$affected = DB::update(
+    'UPDATE coupons SET usage_count = usage_count + 1, updated_at = ? WHERE id = ? AND (usage_limit IS NULL OR usage_count < usage_limit)',
+    [now(), $couponId]
+);
 ```
 
 If this affects **zero rows**, the coupon has hit its limit as of this instant and the function returns `ok: false`; §8.25 requires the order-creation transaction to then fail with the "usage limit reached" message rather than creating an order with a discount that can no longer be honoured.
 
-The per-customer check re-counts `coupon_usages` inside the same transaction before inserting, so two concurrent orders by the same customer cannot both pass a `per_customer_limit: 1`.
+The per-customer check locks the customer's usage rows for this coupon (`CouponUsage::where(...)->lockForUpdate()->count()`) inside the same transaction before inserting; InnoDB next-key locking on the `(coupon_id, customer_id)` index makes a second concurrent order by the same customer wait, so two concurrent orders cannot both pass a `per_customer_limit: 1`.
 
-The `coupon_usages` insert happens in the same transaction. §8.25's guarantee — "a failure at any step rolls back the whole attempt rather than leaving an order created without a corresponding usage record, or a usage record without an order" — is achieved by this function never opening its own transaction and never being callable outside one.
+The `coupon_usages` insert happens in the same transaction. §8.25's guarantee — "a failure at any step rolls back the whole attempt rather than leaving an order created without a corresponding usage record, or a usage record without an order" — is achieved by this method never opening its own transaction and asserting `DB::transactionLevel() > 0`.
 
 ### Admin routes (§8.18, §8.19)
 
-All with `requireAuth('admin')` + `rateLimit('authenticatedCeiling')`.
+All in `routes/admin.php` with `auth:admin` + `throttle:auth-ceiling`; `GET` routes render Blade views, writes are form posts that redirect back.
 
 | Method | Path | Permission |
 | --- | --- | --- |
-| `GET` | `/api/admin/coupons` | `coupon.view` |
-| `POST` | `/api/admin/coupons` | `coupon.create` |
-| `GET` | `/api/admin/coupons/:id` | `coupon.view` |
-| `PATCH` | `/api/admin/coupons/:id` | `coupon.update` |
-| `POST` | `/api/admin/coupons/:id/status` | `coupon.status` |
-| `DELETE` | `/api/admin/coupons/:id` | `coupon.delete` |
-| `GET` | `/api/admin/coupons/:id/usages` | `coupon.usage.view` |
+| `GET` | `/admin/marketing/coupons` | `coupon.view` |
+| `POST` | `/admin/marketing/coupons` | `coupon.create` |
+| `GET` | `/admin/marketing/coupons/{id}` | `coupon.view` |
+| `PATCH` | `/admin/marketing/coupons/{id}` | `coupon.update` |
+| `POST` | `/admin/marketing/coupons/{id}/status` | `coupon.status` |
+| `DELETE` | `/admin/marketing/coupons/{id}` | `coupon.delete` |
+| `GET` | `/admin/marketing/coupons/{id}/usages` | `coupon.usage.view` |
 
 Per §5.18: `coupon.view` and `coupon.usage.view` are `Yes` for Manager; `coupon.create`, `coupon.update`, `coupon.status`, and `coupon.delete` are `Assigned`. §8.19 defers to that table as the single authoritative source, so the implementation reads the tiers from the seeded `permissions` rows rather than hard-coding them.
 
@@ -269,20 +267,20 @@ Activate/deactivate is a distinct route because §5.18 gives it a distinct permi
 
 **Create/update** — normalize the code (trim, uppercase) before validation and storage (§8.4a); reject `maximum_discount_amount` on a `FIXED_AMOUNT` coupon (§8.4b); reject `expires_at <= starts_at`; reject a percentage above 100; record `created_by`/`updated_by`; audit every change with previous and new values.
 
-**Delete vs. archive (§8.9)** — `DELETE /:id` checks `coupon_usages` for that coupon inside a transaction:
+**Delete vs. archive (§8.9)** — `DELETE /admin/marketing/coupons/{id}` checks `coupon_usages` for that coupon inside a transaction:
 - zero usages → hard delete, audited;
 - one or more → **refuse to delete** and instead set `is_archived = true`, returning `{ archived: true }` with an explanatory message, because "historical orders reference it… deleting it would break that historical record."
 
 An archived coupon fails step 1 of validation regardless of `status` (§8.9's "behaves as `DISABLED` for validation purposes"), and is excluded from the default admin list.
 
-**Derived status for the admin UI (§8.6, §8.29)** — the list and detail endpoints return both the stored `status` and a computed `displayStatus`:
+**Derived status for the admin UI (§8.6, §8.29)** — the list and detail views receive both the stored `status` and a computed `displayStatus` (a model accessor):
 
-```ts
-displayStatus = is_archived ? 'ARCHIVED'
-              : status !== 'ACTIVE' ? status              // DRAFT | DISABLED
-              : now < starts_at ? 'SCHEDULED'
-              : now > expires_at ? 'EXPIRED'
-              : 'ACTIVE';
+```php
+$displayStatus = $c->is_archived ? 'ARCHIVED'
+              : ($c->status !== CouponStatus::ACTIVE ? $c->status->value      // DRAFT | DISABLED
+              : ($now->lt($c->starts_at) ? 'SCHEDULED'
+              : ($now->gt($c->expires_at) ? 'EXPIRED'
+              : 'ACTIVE')));
 ```
 
 `EXPIRED` and `SCHEDULED` appear only in this computed field; neither is ever written to `status`.
@@ -331,7 +329,7 @@ Discount / Coupon
 
 ## Security requirements
 
-- **Every coupon decision is server-side** (§8.16, §8.28) — the client sends a code, never a discount, subtotal, or total. Request schemas are `.strict()` so a submitted `discountAmount` is a 400, not silently ignored.
+- **Every coupon decision is server-side** (§8.16, §8.28) — the client sends a code, never a discount, subtotal, or total. Form Requests reject unknown fields, so a submitted `discountAmount` is a 400, not silently ignored.
 - **Preview is never authoritative** (§8.15a) — it writes nothing and is not consulted by order creation; spec 11 revalidates from scratch (§8.15b).
 - **Usage limits are transaction-safe** (§8.25) — a conditional `UPDATE` with an enforced ceiling, never read-then-write. This is the `database` skill §2.3 item and the `test` skill's named concurrency case.
 - **Non-enumeration** (§8.22, §8.28) — nonexistent, `DRAFT`, `DISABLED`, and archived codes all return `Invalid coupon code.`; no response reveals remaining usage, the coupon id, or the reason for a disabled state.
@@ -356,8 +354,8 @@ Discount / Coupon
 
 ## Acceptance criteria
 
-1. `POST /api/admin/coupons` with `code: " save20 "` stores `SAVE20`; creating `save20` afterwards returns `409 COUPON_CODE_EXISTS`.
-2. A direct SQL insert of a second row with code `Save20` is rejected by the unique index on `upper(btrim(code))`.
+1. `POST /admin/marketing/coupons` with `code=" save20 "` stores `SAVE20`; creating `save20` afterwards returns `409 COUPON_CODE_EXISTS`.
+2. A direct SQL insert of a second row with code `Save20` is rejected by the unique index on the generated `code_normalized` column (`UPPER(TRIM(code))`).
 3. Creating a `FIXED_AMOUNT` coupon with `maximum_discount_amount` returns 400; a direct SQL insert of the same combination is rejected by the `CHECK`.
 4. `\d coupons` shows a `coupon_status` enum with exactly `DRAFT`, `ACTIVE`, `DISABLED` — no `EXPIRED`.
 5. An `ACTIVE` coupon whose `expires_at` has passed shows `displayStatus: 'EXPIRED'` in the admin list while `status` remains `ACTIVE`, with no background job involved.
@@ -416,10 +414,10 @@ Per the `test` skill §3, which names the coupon engine as a top-three risk area
 1. **Product/category eligibility in v1.** §8.12 explicitly permits deferring enforcement while requiring the schema. *Assumption:* build `coupon_products`/`coupon_categories` and the `product_eligibility` column, always evaluate as `ALL_PRODUCTS`, skip step 6, and hide the admin controls per that instruction. When implemented later, only `eligible lines` in the calculation chain changes — the minimum-order check and the discount base then narrow to matching lines, as its final paragraph requires.
 2. **`SPECIFIC_CUSTOMER` eligibility.** §8.13 calls it "part of the data model for completeness… may be treated as optional/future scope." *Assumption:* stored and creatable, not enforced in v1. **Flagged:** unlike product eligibility, §8.13 does not instruct hiding the control — so the admin form marks it "coming soon" rather than offering a setting that silently does nothing, applying the §8.12 reasoning to the parallel case.
 3. **Guest per-customer limit at preview time.** §8.8 keys guest identity to the phone-number customer reference, but at the Apply-Coupon step a guest may not have entered a phone yet. *Assumption:* skip step 4 at preview when no customer reference exists, and enforce it at order creation, which §8.8 names as the authoritative enforcement point. The consequence — a guest may see a valid preview and then be rejected at placement — is exactly what §8.15b requires ("order creation must fail with the specific validation message rather than silently placing the order without the discount").
-4. **Rounding — RESOLVED.** §8.14a says `round(...)` without naming a mode. **Rule: half-up, to 2 decimal places, using decimal (`numeric`) arithmetic — never floating point — applied in exactly one function.**
+4. **Rounding — RESOLVED.** §8.14a says `round(...)` without naming a mode. **Rule: half-up, to 2 decimal places, using decimal arithmetic (`brick/math` `BigDecimal`, `RoundingMode::HALF_UP`) — never floating point — applied in exactly one function.**
 
    - **Half-up** is the conventional commercial rounding a Bangladeshi customer and merchant both expect; banker's rounding would surprise both and has no advantage at this volume.
-   - **2 decimals** matches `numeric(12,2)`, the type every money column already uses, so the stored value is exactly the computed one with no silent truncation.
+   - **2 decimals** matches `decimal(12,2)`, the type every money column already uses, so the stored value is exactly the computed one with no silent truncation.
    - **One place.** `round()` lives in the single calculation function both the preview (§8.15a) and the placement revalidation (§8.15b) call. This is the property that actually matters: two implementations could differ by a taka, and the revalidation would then reject a legitimate order.
    - **Rounding applies to the discount, not the total.** The discount is rounded once; `total = subtotal - discount + shipping` is then exact, so the structural `CHECK` in spec 11 can never fail on a rounding artefact.
 

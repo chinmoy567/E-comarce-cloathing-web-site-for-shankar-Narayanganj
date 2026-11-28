@@ -30,8 +30,8 @@ After this slice there is exactly one mechanism in the codebase by which any ord
 ## Depends on
 
 - **01** — errors (`InvalidTransitionError` → 409), validation.
-- **02** — `audit_logs`, `withTransaction`.
-- **03** — `requirePermission`, actor resolution.
+- **02** — `audit_logs`, `DB::transaction()`.
+- **03** — permission gates (`PermissionService::allows()`), actor resolution.
 - **05** — `decrementStock()` / `restoreStock()`.
 - **10** — nothing is called; §8.27's rule is honoured by *not* touching coupons.
 - **11** — `orders`, `payments`, `payment_submissions`, `shipments`, `order_status_history`, and the initial statuses.
@@ -58,56 +58,61 @@ After this slice there is exactly one mechanism in the codebase by which any ord
 
 ## Database changes
 
-Migration file: `backend/migrations/0012_transition_guards.sql`
+Migration file: `database/migrations/2026_12_01_001000_add_status_write_guards.php`
 
 No new tables. Three additions that make "one mechanism" structurally true rather than a convention:
 
 ### Status-write guard
 
-A trigger on `orders` rejecting any `UPDATE` that changes `order_status`, `payment_status`, or `shipment_status` unless the transaction has set a session-local marker the transition service sets:
+A `BEFORE UPDATE` trigger on `orders` (and the same on `shipments` for `shipment_status`) rejecting any `UPDATE` that changes `order_status`, `payment_status`, or `shipment_status` unless the connection has set the session variable the transition service sets:
 
 ```sql
-CREATE FUNCTION assert_status_write_allowed() RETURNS trigger AS $$
+CREATE TRIGGER orders_status_write_guard BEFORE UPDATE ON orders
+FOR EACH ROW
 BEGIN
-  IF (NEW.order_status, NEW.payment_status, NEW.shipment_status)
-     IS DISTINCT FROM (OLD.order_status, OLD.payment_status, OLD.shipment_status)
-     AND current_setting('app.transition_ctx', true) IS DISTINCT FROM 'on' THEN
-    RAISE EXCEPTION 'status columns may only be written by the transition service';
+  IF (NOT (NEW.order_status <=> OLD.order_status)
+      OR NOT (NEW.payment_status <=> OLD.payment_status)
+      OR NOT (NEW.shipment_status <=> OLD.shipment_status))
+     AND COALESCE(@frabrilike_transition_ctx, 0) <> 1 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'status columns may only be written by the transition service';
   END IF;
-  RETURN NEW;
-END $$ LANGUAGE plpgsql;
+END
 ```
 
-This directly implements the `database` skill §3's "don't rely on application code discipline alone to prevent a direct status write bypassing the transition validation" and the `security` skill §4's "a direct field write to order/payment/shipment status bypassing validation is both an architecture and a security violation." A future developer who writes `UPDATE orders SET order_status = …` outside the service gets an immediate, loud failure.
+The migration creates it with `DB::unprepared()`. `OrderStateMachine` runs `SET @frabrilike_transition_ctx = 1` as the first statement inside its `DB::transaction()` and `SET @frabrilike_transition_ctx = NULL` in a `finally` block. A MySQL user variable is **session**-scoped, not transaction-scoped (PostgreSQL's `set_config(..., true)` was), so the reset in `finally` is mandatory: it keeps a later statement on the same connection from inheriting the permission.
+
+**Hosting fallback (spec 23 H-3).** Many shared MySQL servers refuse `CREATE TRIGGER` to ordinary users when binary logging is on. The migration catches that error and logs a loud warning instead of failing. In that case the guard is application-level only: the status attributes are excluded from every model's `$fillable`, the `Order` and `Shipment` models' `updating` hooks throw unless `OrderStateMachine::isWriting()` is true, and an architecture test (Pest `arch()`) fails if any class other than the state machine calls `update()`/`save()` with a status column. This is weaker than a database trigger (a raw `DB::update` would bypass it), which is why it is listed as an owner decision.
+
+This directly implements the `database` skill §3's "don't rely on application code discipline alone to prevent a direct status write bypassing the transition validation" and the `security` skill §4's "a direct field write to order/payment/shipment status bypassing validation is both an architecture and a security violation." A future developer who writes `UPDATE orders SET order_status = …` outside the service gets an immediate, loud failure (SQLSTATE `45000`, surfaced as a `QueryException`).
 
 ### `shipment_sync_events` — idempotency for courier updates (§4.6)
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `shipment_id` | `uuid` | NOT NULL | FK → `shipments(id)` ON DELETE CASCADE |
-| `provider_event_id` | `text` | NULL | The courier's own event identifier, when it supplies one |
-| `normalized_status` | `shipment_status` | NOT NULL | After adapter normalization (§4.9) |
-| `event_occurred_at` | `timestamptz` | NULL | The courier's timestamp |
-| `applied` | `boolean` | NOT NULL | False when skipped as duplicate or stale |
-| `skip_reason` | `text` | NULL | `DUPLICATE` \| `STALE` \| `INVALID_TRANSITION` |
-| `payload_digest` | `text` | NOT NULL | SHA-256 of the normalized payload |
-| `received_at` | `timestamptz` | NOT NULL | `now()` |
+| `id` | `char(36)` | NOT NULL | PK |
+| `shipment_id` | `char(36)` | NOT NULL | FK → `shipments(id)` ON DELETE CASCADE |
+| `provider_event_id` | `varchar(255)` | NULL | The courier's own event identifier, when it supplies one |
+| `normalized_status` | `varchar(32)` | NOT NULL | After adapter normalization (§4.9) |
+| `event_occurred_at` | `datetime(6)` | NULL | The courier's timestamp |
+| `applied` | `tinyint(1)` | NOT NULL | False when skipped as duplicate or stale |
+| `skip_reason` | `varchar(32)` | NULL | `DUPLICATE` \| `STALE` \| `INVALID_TRANSITION` |
+| `payload_digest` | `varchar(255)` | NOT NULL | SHA-256 of the normalized payload |
+| `received_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` |
 
-- `UNIQUE (shipment_id, provider_event_id)` partial `WHERE provider_event_id IS NOT NULL`.
+- `UNIQUE (shipment_id, provider_event_id)` (plain; `NULL` event ids do not collide, which matches the original partial index).
 - `UNIQUE (shipment_id, payload_digest)` — the fallback duplicate guard when the courier supplies no event id.
 
 ### `shipments` additions (§5.21.5)
 
-`status_sequence integer NOT NULL DEFAULT 0`, `last_error text`, `last_error_at timestamptz`, `last_error_courier text`.
+`status_sequence` (stored generated column — see below), `last_error text`, `last_error_at datetime(6)`, `last_error_courier varchar(32)`.
 
-`status_sequence` is the monotonic ordinal of the shipment lifecycle (`NOT_CREATED 0 → CREATING 1 → CREATED 2 → SHIPPED 3 → IN_TRANSIT 4 → OUT_FOR_DELIVERY 5 → DELIVERED 6`), used to detect and discard out-of-order courier updates (§4.6). Failure states carry the sequence of the state they failed from.
+`status_sequence` is the monotonic ordinal of the shipment lifecycle (`NOT_CREATED 0 → CREATING 1 → CREATED 2 → SHIPPED 3 → IN_TRANSIT 4 → OUT_FOR_DELIVERY 5 → DELIVERED 6`), used to detect and discard out-of-order courier updates (§4.6). Failure states carry the sequence of the state they failed from. In MySQL it is a `STORED` generated column computed by a `CASE` over `shipment_status` (spec 23 §4.4), so no trigger is needed to keep it in step; `ShipmentStatus::ordinal()` mirrors the same values for PHP-side comparisons.
 
 ## Backend work
 
 ### The transition tables as data
 
-`services/stateMachine/transitions.ts` — three exported constant tables. Each entry is a direct transcription of §5.21's tables; nothing is inferred or extended.
+`app/Services/Orders/Transitions.php` — three constant tables (arrays keyed by from-status, built from the backed enums). Each entry is a direct transcription of §5.21's tables; nothing is inferred or extended.
 
 **Order transitions.** The union of §5.21.1 (bKash) and §5.21.3 (COD), each tagged with the payment method it applies to, so the engine enforces method-specific paths rather than a merged superset:
 
@@ -157,23 +162,27 @@ Every pair not in this table is invalid. §5.21.10's named examples — `PENDING
 
 ### The transition engine
 
-```ts
-type TransitionContext = {
-  actor: { userId: string; permissions: PermissionKey[] } | null;  // null = SYSTEM
-  actorType: 'USER' | 'SYSTEM' | 'CUSTOMER';
-  reason?: string;
-  relatedEvent?: Record<string, unknown>;
-  requestId?: string;
-};
+```php
+final readonly class TransitionContext {
+    public function __construct(
+        public ?User $actor,                 // null = SYSTEM
+        public string $actorType,            // USER | SYSTEM | CUSTOMER
+        public ?string $reason = null,
+        public array $relatedEvent = [],
+        public ?string $requestId = null,
+    ) {}
+}
 
-transitionOrderStatus(tx, orderId, to: OrderStatus, ctx): Promise<Order>;
-transitionPaymentStatus(tx, orderId, to: PaymentStatus, ctx): Promise<Order>;
-transitionShipmentStatus(tx, orderId, to: ShipmentStatus, ctx): Promise<Order>;
+// App\Services\Orders\OrderStateMachine — each opens no transaction of its own;
+// the caller wraps it in DB::transaction() (or the method does, when called alone).
+public function transitionOrderStatus(string $orderId, OrderStatus $to, TransitionContext $ctx): Order;
+public function transitionPaymentStatus(string $orderId, PaymentStatus $to, TransitionContext $ctx): Order;
+public function transitionShipmentStatus(string $orderId, ShipmentStatus $to, TransitionContext $ctx): Order;
 ```
 
 Each follows the identical sequence:
 
-1. `SELECT … FOR UPDATE` on the order row — the row lock serializes concurrent transition attempts, so two simultaneous confirmations cannot both pass validation.
+1. `Order::lockForUpdate()->findOrFail($orderId)` (`SELECT … FOR UPDATE`) on the order row — the InnoDB row lock serializes concurrent transition attempts, so two simultaneous confirmations cannot both pass validation.
 2. Look up `(from, to)` in the table for the order's payment method. Missing → `InvalidTransitionError` (409) naming both statuses; **nothing is written** (§5.21.10).
 3. Evaluate preconditions (e.g. bKash `CONFIRMED` requires `PAID_VERIFIED`). Failure → `InvalidTransitionError` with the unmet condition.
 4. Authorize (§5.21.9): a `USER` actor must hold the entry's permission; a `SYSTEM`-only entry rejects a user actor and vice versa, so a human cannot forge a courier-driven transition and a sync job cannot perform a human-only one.
@@ -220,11 +229,13 @@ Each follows the identical sequence:
 
 ### The computed COD discrepancy flag (§5.21.3)
 
-```ts
-hasCodCollectionDiscrepancy(order) =
-  order.paymentMethod === 'COD' &&
-  order.orderStatus === 'DELIVERED' &&
-  order.paymentStatus === 'PENDING_COLLECTION';
+```php
+public function hasCodCollectionDiscrepancy(Order $order): bool
+{
+    return $order->payment_method === PaymentMethod::COD
+        && $order->order_status === OrderStatus::DELIVERED
+        && $order->payment_status === PaymentStatus::PENDING_COLLECTION;
+}
 ```
 
 Evaluated at display/query time and exposed on the admin order projection. §5.21.3 states plainly: "This flag is a computed UI condition… it is not a stored field on the order." No column stores it, and no query filter writes it.
@@ -251,7 +262,7 @@ None. This slice is a service layer. Specs 13–15 build the UI that drives it.
 
 ## Security requirements
 
-- **One mechanism, enforced by the database.** The trigger makes a status write outside the transition service impossible, not merely discouraged (`security` §4, `database` §3). This is the primary defence against a customer-reachable path fabricating a paid or confirmed order.
+- **One mechanism, enforced by the database.** The MySQL trigger makes a status write outside the transition service impossible, not merely discouraged (with the application-level fallback above only where the host forbids triggers) (`security` §4, `database` §3). This is the primary defence against a customer-reachable path fabricating a paid or confirmed order.
 - **Every transition is permission-checked** against §5.21.9 and §5.18, server-side, on every call (§5.21.10: "A frontend user must not be able to bypass these rules by directly sending an API request").
 - **Actor-type separation.** System-only transitions reject user actors; user-only transitions reject system actors. A courier-sync path cannot confirm an order, and an admin cannot forge a delivery report.
 - **No customer-reachable route calls any transition except the payment resubmission `REJECTED → PENDING_VERIFICATION`** (spec 11), which cannot reach `PAID_VERIFIED`.
@@ -263,7 +274,7 @@ None. This slice is a service layer. Specs 13–15 build the UI that drives it.
 
 ## Data integrity / idempotency
 
-- **Row-level locking** (`SELECT … FOR UPDATE`) serializes concurrent transitions on one order, so two simultaneous confirm attempts cannot both decrement stock.
+- **Row-level locking** (`lockForUpdate()`, InnoDB) serializes concurrent transitions on one order, so two simultaneous confirm attempts cannot both decrement stock.
 - **Atomic decrement at `CONFIRMED`** (§5.1) — the conditional update from spec 05 inside this transaction; insufficient stock rolls back the confirmation entirely.
 - **Uniform restoration** (§5.1) — one rule, one implementation, driven by whether the order ever reached `CONFIRMED`.
 - **Atomic cascades** (§5.21.6) — shipment status and the resulting order status commit together; there is no window in which the shipment is `RETURNED` while the order shows `PROCESSING`.
@@ -282,7 +293,7 @@ None. This slice is a service layer. Specs 13–15 build the UI that drives it.
 6. Rejecting a payment leaves `order_status` at `PENDING_CONFIRMATION` and does not cancel the order (§5.21.2).
 7. Rejection without a reason returns `400 REASON_REQUIRED`; with one, the reason, timestamp, and rejecting user are all stored.
 8. A reject → resubmit → reject → resubmit → verify sequence leaves every submission row intact and `order_status` unchanged throughout (§5.21.2).
-9. `UPDATE orders SET order_status = 'DELIVERED' WHERE id = …` executed directly in psql raises the trigger exception.
+9. `UPDATE orders SET order_status = 'DELIVERED' WHERE id = …` executed directly in the MySQL client raises the trigger's `SIGNAL` (SQLSTATE `45000`). On a host without triggers, the same write through Eloquent throws from the model guard, and the architecture test fails the build.
 10. Confirming an order decrements stock; confirming when a variant is short returns `409 INSUFFICIENT_STOCK` naming it, leaves the order unconfirmed, and leaves stock unchanged (§5.1).
 11. Two concurrent confirmations of orders competing for the last unit: one confirms, one fails with `INSUFFICIENT_STOCK`; stock ends at 0.
 12. Cancelling a `CONFIRMED` order restores stock; cancelling from `PENDING_CONFIRMATION` restores nothing (§5.1).
@@ -324,7 +335,7 @@ Per the `test` skill §1, which names this "the single most load-bearing piece o
 11. **Audit trail** (§5.21.11, §5.15 rule 10) — every transition test also asserts a history row with previous status, new status, timestamp, and actor.
 12. **Transition authorization** (§5.21.9) — a caller without the matching permission is rejected even when the transition is structurally valid; paired with the RBAC tests rather than duplicating permission logic.
 13. **Actor-type enforcement** — a user cannot perform a system-only transition, and a system actor cannot perform a user-only one.
-14. **Direct write guard** — a raw SQL status update is rejected by the trigger.
+14. **Direct write guard** — `DB::update('UPDATE orders SET order_status = ? WHERE id = ?', [...])` outside the service is rejected by the trigger; the session variable is cleared after every transition (a second raw update on the same connection right after a transition is still rejected).
 15. **`Purchase` fires exactly once on `CONFIRMED`** (§6.3) — not on payment verification, not at placement, not again on a later transition; no reversal event on cancel/return.
 16. **Post-commit isolation** (§6.8) — a throwing subscriber does not roll back or delay the transition.
 17. **Courier cancellation rule** (§5.21.7) — cancellation blocked when the courier cannot cancel; allowed when it can; fails closed with no port.
@@ -342,4 +353,4 @@ Per the `test` skill §1, which names this "the single most load-bearing piece o
 5. **Manual `PROCESSING → RETURNED`.** §5.21.9 says the transition is "primarily system-triggered… Admin/Manager may also trigger it manually for a documented return outcome not reflected by courier sync," without naming a permission. *Assumption:* `order.update` plus a mandatory reason.
 6. **Payment resubmission actor.** §5.21.2 describes the customer resubmitting, and §5.18 has no customer-facing permission row. *Assumption:* `actorType: 'CUSTOMER'` for `REJECTED → PENDING_VERIFICATION`, authorized by order ownership (Order Number + phone, spec 11) rather than by RBAC — consistent with §5.19's rule that customer-facing flows are gated by request-level validation.
 7. **`status_sequence` for failure states.** §4.6 requires out-of-order detection but defines no ordering. *Assumption:* failure states inherit the sequence of the state they failed from, so a legitimate `DELIVERY_FAILED → IN_TRANSIT` retry is not misread as stale. This is a mechanism choice, not a new requirement.
-8. **Session-local trigger marker.** The guard depends on `set_config('app.transition_ctx', 'on', true)` being transaction-scoped. *Assumption:* all transitional writes go through `withTransaction` (spec 02), which holds a single connection for the transaction — the same prerequisite every other atomic rule in the system already depends on.
+8. **Session-variable trigger marker.** The guard depends on `@frabrilike_transition_ctx` being set only while `OrderStateMachine` is writing. MySQL user variables live for the whole connection, not the transaction, so the service sets it inside the transaction and always clears it in `finally`, even on exception. *Assumption:* all transitional writes go through `DB::transaction()` on Laravel's single request connection — the same prerequisite every other atomic rule in the system already depends on. Whether triggers are allowed at all is a hosting question (spec 23 H-3).

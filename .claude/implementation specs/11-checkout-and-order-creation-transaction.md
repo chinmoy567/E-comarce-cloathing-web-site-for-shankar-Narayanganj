@@ -29,14 +29,14 @@ After this slice a customer can place an order. Guest checkout is the default, u
 ## Depends on
 
 - **01** — API conventions, validation, errors.
-- **02** — `customers` (phone-unique, shared address model), `normalizeBdPhone`, `withTransaction`, `audit_logs`.
-- **04** — `validateUpload`, `createUploadLimit`, `publicCeiling`, `authenticatedCeiling`.
+- **02** — `customers` (phone-unique, shared address model), `Phone::normalize`, `DB::transaction()`, `audit_logs`.
+- **04** — `UploadValidator`, `LimitRequestBody` for upload routes, `public-ceiling`, `auth-ceiling`.
 - **05** — catalogue and prices (read-only here; no decrement).
-- **06** — the private `payment-proofs` bucket and the permission-checked signed-URL read pattern.
-- **08** — customer sessions and `evaluateProfileCompleteness()`.
-- **09** — `resolveCartForPricing()`, cart status/`converted_order_id`.
-- **10** — `validateCoupon()` and `recordCouponUsage()`.
-- **21** — `computeShipping()` and the zone/rate table (see `computeShipping()` below). Soft dependency: if 21 is not yet built, a flat configurable amount behind the same signature unblocks this slice.
+- **06** — the `private` disk and the permission-checked temporary-signed-route read pattern.
+- **08** — customer sessions (`customer` guard) and `ProfileCompleteness::evaluate()`.
+- **09** — `CartPricingService::resolveCartForPricing()`, cart status/`converted_order_id`.
+- **10** — `CouponValidator::validate()` and `CouponService::recordCouponUsage()`.
+- **21** — `ShippingCalculator::computeShipping()` and the zone/rate table (see `computeShipping()` below). Soft dependency: if 21 is not yet built, a flat configurable amount behind the same signature unblocks this slice.
 
 ## Scope
 
@@ -44,10 +44,10 @@ After this slice a customer can place an order. Guest checkout is the default, u
 
 - `orders`, `order_items`, `order_status_history`, `payments`, `payment_submissions`, `shipments` (row created at order time in `NOT_CREATED`), `idempotency_keys` schema.
 - Order Number generation.
-- The single `createOrder()` transaction: ordered validation, one transaction boundary, coupon revalidation, and usage recording (§2.9.3, §3, §8.15b, §8.25–8.26).
+- The single `OrderCreationService::createOrder()` transaction: ordered validation, one transaction boundary, coupon revalidation, and usage recording (§2.9.3, §3, §8.15b, §8.25–8.26).
 - Idempotency-key handling (§3.1).
 - bKash payment submission and resubmission, with the global Transaction ID uniqueness rule.
-- Payment screenshot upload into the private bucket.
+- Payment screenshot upload onto the `private` disk.
 - Calling `computeShipping()` (spec **21**) at the right point in the transaction — after the discount is final. This slice consumes the quote and stores `shipping_amount`; it does not define the rate rule.
 - Checkout pages for guest and registered paths, bKash and COD, plus the order confirmation page.
 
@@ -62,24 +62,24 @@ After this slice a customer can place an order. Guest checkout is the default, u
 
 ## Database changes
 
-Migration file: `backend/migrations/0011_orders.sql`
+Migration file: `database/migrations/2026_12_01_000900_create_order_tables.php`
 
-### Enums — verbatim from §5.21, the authoritative source
+> **Schema precedence.** This section is the original design. The implemented schema (in `backend/migrations/0006`, `0011`, `0021`, `0023` and later) evolved from it: the bKash Transaction ID and idempotency key live on `orders` (`bkash_transaction_id`, `idempotency_key`, both unique), and the payment proof is `orders.payment_proof_object_id`. For the Laravel migrations, the **final implemented schema mapped in spec 23 §4 wins**, so imported data fits. The behaviour rules below (uniqueness, idempotency, snapshots, CHECKs) apply unchanged to whichever columns carry them.
 
-```sql
-CREATE TYPE order_status AS ENUM (
-  'PENDING_CONFIRMATION','COD_VERIFICATION_PENDING','CONFIRMED',
-  'PROCESSING','DELIVERED','CANCELLED','RETURNED');
+### Value sets — verbatim from §5.21, the authoritative source
 
-CREATE TYPE payment_status AS ENUM (
-  'PENDING_VERIFICATION','PAID_VERIFIED','REJECTED',
-  'PENDING_COLLECTION','PAID_COLLECTED');
+`varchar(32)` columns with `CHECK (col IN (...))` constraints, and PHP backed enums used as Eloquent casts and by the state machine (spec 12):
 
-CREATE TYPE shipment_status AS ENUM (
-  'NOT_CREATED','CREATING','CREATED','SHIPPED','IN_TRANSIT',
-  'OUT_FOR_DELIVERY','DELIVERED','CREATION_FAILED','DELIVERY_FAILED','RETURNED');
-
-CREATE TYPE payment_method AS ENUM ('BKASH','COD');
+```php
+enum OrderStatus: string    { case PENDING_CONFIRMATION = 'PENDING_CONFIRMATION'; case COD_VERIFICATION_PENDING = 'COD_VERIFICATION_PENDING';
+                              case CONFIRMED = 'CONFIRMED'; case PROCESSING = 'PROCESSING'; case DELIVERED = 'DELIVERED';
+                              case CANCELLED = 'CANCELLED'; case RETURNED = 'RETURNED'; }
+enum PaymentStatus: string  { case PENDING_VERIFICATION = 'PENDING_VERIFICATION'; case PAID_VERIFIED = 'PAID_VERIFIED';
+                              case REJECTED = 'REJECTED'; case PENDING_COLLECTION = 'PENDING_COLLECTION'; case PAID_COLLECTED = 'PAID_COLLECTED'; }
+enum ShipmentStatus: string { case NOT_CREATED = 'NOT_CREATED'; case CREATING = 'CREATING'; case CREATED = 'CREATED'; case SHIPPED = 'SHIPPED';
+                              case IN_TRANSIT = 'IN_TRANSIT'; case OUT_FOR_DELIVERY = 'OUT_FOR_DELIVERY'; case DELIVERED = 'DELIVERED';
+                              case CREATION_FAILED = 'CREATION_FAILED'; case DELIVERY_FAILED = 'DELIVERY_FAILED'; case RETURNED = 'RETURNED'; }
+enum PaymentMethod: string  { case BKASH = 'BKASH'; case COD = 'COD'; }
 ```
 
 The order-status enum is exactly the seven values in §5.21 — no `SHIPPED`, `IN_TRANSIT`, or `OUT_FOR_DELIVERY`, because those are called shipment states, and "the order status does not change to" them (§5.21.4). `PAID_VERIFIED`/`PAID_COLLECTED` are the SCREAMING_SNAKE_CASE forms of `Paid / Verified` and `Paid / Collected`, following the naming-convention note in §3.8.
@@ -88,35 +88,35 @@ The order-status enum is exactly the seven values in §5.21 — no `SHIPPED`, `I
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `order_number` | `text` | NOT NULL | — | Customer-facing (§4.14.7); **not** a courier ID (§4.15) |
-| `customer_id` | `uuid` | NOT NULL | — | FK → `customers(id)` ON DELETE RESTRICT; guest or registered (§2.9.4) |
-| `is_guest_order` | `boolean` | NOT NULL | — | Snapshot of the account type at placement, for §5.2's Guest badge |
-| `payment_method` | `payment_method` | NOT NULL | — | |
-| `order_status` | `order_status` | NOT NULL | — | §5.21 |
-| `payment_status` | `payment_status` | NOT NULL | — | §5.21.11 — independent field |
-| `shipment_status` | `shipment_status` | NOT NULL | `'NOT_CREATED'` | §5.21.11 — independent field |
-| `subtotal` | `numeric(12,2)` | NOT NULL | — | §3.9, §8.15c |
-| `discount_amount` | `numeric(12,2)` | NOT NULL | `0` | §8.15c, §8.23 |
-| `shipping_amount` | `numeric(12,2)` | NOT NULL | — | §8.14c — never discounted |
-| `total_amount` | `numeric(12,2)` | NOT NULL | — | The bKash/COD amount (§8.16a/b) |
-| `coupon_id` | `uuid` | NULL | — | FK → `coupons(id)` ON DELETE RESTRICT (§8.23) |
-| `coupon_code` | `text` | NULL | — | Denormalized snapshot (§8.23) |
-| `coupon_discount_type` | `discount_type` | NULL | — | Snapshot (§8.23) |
-| `coupon_eligible_subtotal` | `numeric(12,2)` | NULL | — | Snapshot (§8.23) |
-| `contact_name` | `text` | NOT NULL | — | Delivery snapshot (§2.9.2) |
-| `contact_phone` | `text` | NOT NULL | — | |
-| `contact_email` | `text` | NULL | — | |
-| `division` / `district` | `text` | NOT NULL | — | §2.2/§2.9.2 |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `order_number` | `varchar(255)` | NOT NULL | — | Customer-facing (§4.14.7); **not** a courier ID (§4.15) |
+| `customer_id` | `char(36)` | NOT NULL | — | FK → `customers(id)` ON DELETE RESTRICT; guest or registered (§2.9.4) |
+| `is_guest_order` | `tinyint(1)` | NOT NULL | — | Snapshot of the account type at placement, for §5.2's Guest badge |
+| `payment_method` | `varchar(32)` | NOT NULL | — | |
+| `order_status` | `varchar(32)` | NOT NULL | — | §5.21 |
+| `payment_status` | `varchar(32)` | NOT NULL | — | §5.21.11 — independent field |
+| `shipment_status` | `varchar(32)` | NOT NULL | `'NOT_CREATED'` | §5.21.11 — independent field |
+| `subtotal` | `decimal(12,2)` | NOT NULL | — | §3.9, §8.15c |
+| `discount_amount` | `decimal(12,2)` | NOT NULL | `0` | §8.15c, §8.23 |
+| `shipping_amount` | `decimal(12,2)` | NOT NULL | — | §8.14c — never discounted |
+| `total_amount` | `decimal(12,2)` | NOT NULL | — | The bKash/COD amount (§8.16a/b) |
+| `coupon_id` | `char(36)` | NULL | — | FK → `coupons(id)` ON DELETE RESTRICT (§8.23) |
+| `coupon_code` | `varchar(255)` | NULL | — | Denormalized snapshot (§8.23) |
+| `coupon_discount_type` | `varchar(32)` | NULL | — | Snapshot (§8.23) |
+| `coupon_eligible_subtotal` | `decimal(12,2)` | NULL | — | Snapshot (§8.23) |
+| `contact_name` | `varchar(255)` | NOT NULL | — | Delivery snapshot (§2.9.2) |
+| `contact_phone` | `varchar(255)` | NOT NULL | — | |
+| `contact_email` | `varchar(255)` | NULL | — | |
+| `division` / `district` | `varchar(255)` | NOT NULL | — | §2.2/§2.9.2 |
 | `area_unit_type` | `area_unit_type` | NOT NULL | — | UPAZILA \| THANA discriminator (§2.2) |
-| `area_unit_name` | `text` | NOT NULL | — | |
+| `area_unit_name` | `varchar(255)` | NOT NULL | — | |
 | `ward_unit_type` | `ward_unit_type` | NOT NULL | — | UNION \| WARD discriminator |
-| `ward_unit_name` | `text` | NOT NULL | — | |
+| `ward_unit_name` | `varchar(255)` | NOT NULL | — | |
 | `detailed_address` | `text` | NOT NULL | — | |
-| `postal_code` | `text` | NULL | — | |
+| `postal_code` | `varchar(255)` | NULL | — | |
 | `delivery_instructions` | `text` | NULL | — | Sent to couriers (§4.2) |
-| `placed_at` | `timestamptz` | NOT NULL | `now()` | |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL | `now()` | |
+| `placed_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
+| `created_at` / `updated_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
 
 - `UNIQUE (order_number)`.
 - **`CHECK (total_amount = subtotal - discount_amount + shipping_amount)`** — §8.15c's composition made structural, so no code path can persist an inconsistent total.
@@ -131,16 +131,16 @@ The order-status enum is exactly the seven values in §5.21 — no `SHIPPED`, `I
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `order_id` | `uuid` | NOT NULL | FK → `orders(id)` ON DELETE RESTRICT |
-| `product_variant_id` | `uuid` | NOT NULL | FK → `product_variants(id)` ON DELETE RESTRICT |
-| `product_id` | `uuid` | NOT NULL | FK → `products(id)` ON DELETE RESTRICT |
-| `product_name` | `text` | NOT NULL | Snapshot |
-| `variant_label` | `text` | NOT NULL | Snapshot, e.g. "Black / M" |
-| `sku` | `text` | NULL | Snapshot |
-| `unit_price` | `numeric(12,2)` | NOT NULL | Snapshot of the price actually charged |
-| `quantity` | `integer` | NOT NULL | `CHECK (quantity > 0)` |
-| `line_total` | `numeric(12,2)` | NOT NULL | `CHECK (line_total = unit_price * quantity)` |
+| `id` | `char(36)` | NOT NULL | PK |
+| `order_id` | `char(36)` | NOT NULL | FK → `orders(id)` ON DELETE RESTRICT |
+| `product_variant_id` | `char(36)` | NOT NULL | FK → `product_variants(id)` ON DELETE RESTRICT |
+| `product_id` | `char(36)` | NOT NULL | FK → `products(id)` ON DELETE RESTRICT |
+| `product_name` | `varchar(255)` | NOT NULL | Snapshot |
+| `variant_label` | `varchar(255)` | NOT NULL | Snapshot, e.g. "Black / M" |
+| `sku` | `varchar(255)` | NULL | Snapshot |
+| `unit_price` | `decimal(12,2)` | NOT NULL | Snapshot of the price actually charged |
+| `quantity` | `int` | NOT NULL | `CHECK (quantity > 0)` |
+| `line_total` | `decimal(12,2)` | NOT NULL | `CHECK (line_total = unit_price * quantity)` |
 
 `RESTRICT` on the catalogue FKs is what makes spec 05's "a product that has been ordered is deactivated, never deleted" enforceable at the database level.
 
@@ -148,16 +148,16 @@ The order-status enum is exactly the seven values in §5.21 — no `SHIPPED`, `I
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `order_id` | `uuid` | NOT NULL | FK → `orders(id)` ON DELETE CASCADE |
-| `status_kind` | `text` | NOT NULL | `ORDER` \| `PAYMENT` \| `SHIPMENT` |
-| `previous_status` | `text` | NULL | NULL for the creation row |
-| `new_status` | `text` | NOT NULL | |
+| `id` | `char(36)` | NOT NULL | PK |
+| `order_id` | `char(36)` | NOT NULL | FK → `orders(id)` ON DELETE CASCADE |
+| `status_kind` | `varchar(16)` | NOT NULL | `ORDER` \| `PAYMENT` \| `SHIPMENT` |
+| `previous_status` | `varchar(255)` | NULL | NULL for the creation row |
+| `new_status` | `varchar(255)` | NOT NULL | |
 | `reason` | `text` | NULL | |
-| `actor_user_id` | `uuid` | NULL | NULL for system/courier-driven changes |
-| `actor_type` | `text` | NOT NULL | `USER` \| `SYSTEM` \| `CUSTOMER` |
-| `related_event` | `jsonb` | NULL | §5.21.11 "related payment, order, or shipment event" |
-| `created_at` | `timestamptz` | NOT NULL | `now()` |
+| `actor_user_id` | `char(36)` | NULL | NULL for system/courier-driven changes |
+| `actor_type` | `varchar(16)` | NOT NULL | `USER` \| `SYSTEM` \| `CUSTOMER` |
+| `related_event` | `json` | NULL | §5.21.11 "related payment, order, or shipment event" |
+| `created_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` |
 
 Append-only. Three rows are written at creation (one per status kind), so the history is complete from the first instant.
 
@@ -169,26 +169,26 @@ One `payments` row per order; one `payment_submissions` row per bKash attempt, b
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `order_id` | `uuid` | NOT NULL | FK → `orders(id)`; `UNIQUE` |
-| `method` | `payment_method` | NOT NULL | |
-| `status` | `payment_status` | NOT NULL | Mirrors `orders.payment_status`; the order column is the read path, this one the payment record |
-| `amount_due` | `numeric(12,2)` | NOT NULL | = `orders.total_amount` (§8.16a/b) |
-| `current_submission_id` | `uuid` | NULL | FK → `payment_submissions(id)` |
+| `id` | `char(36)` | NOT NULL | PK |
+| `order_id` | `char(36)` | NOT NULL | FK → `orders(id)`; `UNIQUE` |
+| `method` | `varchar(32)` | NOT NULL | |
+| `status` | `varchar(32)` | NOT NULL | Mirrors `orders.payment_status`; the order column is the read path, this one the payment record |
+| `amount_due` | `decimal(12,2)` | NOT NULL | = `orders.total_amount` (§8.16a/b) |
+| `current_submission_id` | `char(36)` | NULL | FK → `payment_submissions(id)` |
 | `verified_at` / `verified_by` | — | NULL | Written by spec 13 |
 
 `payment_submissions`:
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `payment_id` | `uuid` | NOT NULL | FK → `payments(id)` ON DELETE CASCADE |
-| `transaction_id` | `text` | NULL | bKash Transaction ID |
-| `proof_object_id` | `uuid` | NULL | FK → `storage_objects(id)` — the private screenshot |
-| `submitted_at` | `timestamptz` | NOT NULL | `now()` |
+| `id` | `char(36)` | NOT NULL | PK |
+| `payment_id` | `char(36)` | NOT NULL | FK → `payments(id)` ON DELETE CASCADE |
+| `transaction_id` | `varchar(255)` | NULL | bKash Transaction ID |
+| `proof_object_id` | `char(36)` | NULL | FK → `storage_objects(id)` — the private screenshot |
+| `submitted_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` |
 | `rejected_at` / `rejected_by` / `rejection_reason` | — | NULL | Written by spec 13 (§5.21.2) |
 
-- **`CREATE UNIQUE INDEX ON payment_submissions (upper(btrim(transaction_id))) WHERE transaction_id IS NOT NULL;`** — §3.1's "The submitted bKash Transaction ID must be unique across all orders." Enforced at the database level across every order and every submission, so a reused proof cannot be recorded even under concurrency. §5.3 confirms duplicates are rejected by the backend before reaching the admin panel.
+- **`UNIQUE (transaction_id_normalized)`** on a stored generated column `AS (UPPER(TRIM(transaction_id))) STORED` (`NULL` when no Transaction ID was given, so those rows never collide; MySQL has no functional or partial indexes) — §3.1's "The submitted bKash Transaction ID must be unique across all orders." Enforced at the database level across every order and every submission, so a reused proof cannot be recorded even under concurrency. §5.3 confirms duplicates are rejected by the backend before reaching the admin panel.
 - `CHECK (transaction_id IS NOT NULL OR proof_object_id IS NOT NULL)` — §3.1 allows "Transaction ID **and/or** screenshot," so at least one is required.
 
 ### `shipments`
@@ -199,17 +199,17 @@ Created at order time in `NOT_CREATED` so §5.21.4's lifecycle starts from a rea
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `key` | `text` | NOT NULL | PK — the client-generated UUID |
-| `scope` | `text` | NOT NULL | `order_create` \| `payment_submit` |
-| `request_fingerprint` | `text` | NOT NULL | Hash of the normalized request body |
-| `status` | `text` | NOT NULL | `IN_PROGRESS` \| `COMPLETED` |
-| `response_body` | `jsonb` | NULL | The original result, replayed on retry |
-| `order_id` | `uuid` | NULL | FK → `orders(id)` |
-| `created_at` / `completed_at` | `timestamptz` | | |
+| `key` | `varchar(255)` | NOT NULL | PK — the client-generated UUID |
+| `scope` | `varchar(32)` | NOT NULL | `order_create` \| `payment_submit` |
+| `request_fingerprint` | `varchar(255)` | NOT NULL | Hash of the normalized request body |
+| `status` | `varchar(16)` | NOT NULL | `IN_PROGRESS` \| `COMPLETED` |
+| `response_body` | `json` | NULL | The original result, replayed on retry |
+| `order_id` | `char(36)` | NULL | FK → `orders(id)` |
+| `created_at` / `completed_at` | `datetime(6)` | | |
 
 ### Order Number generation
 
-Format `ORD-YYYY-NNNNNN` (§4.14.7's `ORD-2026-001025`). Generated from a Postgres sequence per year, so numbers are unique and allocated without a read-then-write race.
+Format `ORD-YYYY-NNNNNN` (§4.14.7's `ORD-2026-001025`). Generated from a per-year counter row (`order_number_sequences (year PK, last_value)`) incremented with `UPDATE ... SET last_value = LAST_INSERT_ID(last_value + 1) WHERE year = ?` inside the order transaction, so numbers are unique and allocated without a read-then-write race (MySQL has no sequences; `LAST_INSERT_ID(expr)` returns the new value on the same connection). The `UNIQUE (order_number)` constraint is the backstop. *(Existing order numbers are imported as they are; the counter is seeded from the highest imported number per year.)*
 
 §2.9.7 requires that the Order Number not act as a bearer token or appear alone in a guessable lookup URL returning order details. Spec 15 satisfies that by requiring the phone number on every lookup; this slice's contribution is that the Order Number is never itself an authorization credential — no endpoint accepts it alone.
 
@@ -217,68 +217,57 @@ Format `ORD-YYYY-NNNNNN` (§4.14.7's `ORD-2026-001025`). Generated from a Postgr
 
 ### Routes
 
+The `/checkout` page is a Blade view (`Storefront\CheckoutController@show`). The routes below are JSON routes in the `web` middleware group (session, cart cookie and CSRF), called by Alpine.js from that page.
+
 | Method | Path | Auth | Limiter |
 | --- | --- | --- | --- |
-| `POST` | `/api/checkout/validate` | optional | `publicCeiling` |
+| `POST` | `/api/checkout/validate` | optional | `public-ceiling` |
 
-`POST /api/checkout/validate` returns spec 21's `CheckoutPricing` (`subtotal`, `discountAmount`, `shippingAmount`, `totalAmount`, applied coupon, shipping quote). `createOrder()` and this route both call spec 21's single `priceCheckout()`, so the preview cannot disagree with the placed order; the route is advisory and never trusted at placement.
-| `POST` | `/api/orders` | optional | `publicCeiling` |
-| `POST` | `/api/orders/:orderNumber/payment-submission` | optional (order-scoped) | `publicCeiling` |
-| `GET` | `/api/checkout/config` | none | `publicCeiling` |
+`POST /api/checkout/validate` returns spec 21's `CheckoutPricing` (`subtotal`, `discountAmount`, `shippingAmount`, `totalAmount`, applied coupon, shipping quote). `OrderCreationService::createOrder()` and this route both call spec 21's single `CheckoutPricing::priceCheckout()`, so the preview cannot disagree with the placed order; the route is advisory and never trusted at placement.
+| `POST` | `/api/orders` | optional | `public-ceiling` |
+| `POST` | `/api/orders/{orderNumber}/payment-submission` | optional (order-scoped) | `public-ceiling` |
+| `GET` | `/api/checkout/config` | none | `public-ceiling` |
 
-`POST /api/orders` is deliberately **unauthenticated-capable**. A session, if present, selects the registered branch; its absence selects the guest branch. No route rejects a caller for lacking a session (§2, §5.19).
+`POST /api/orders` is deliberately **unauthenticated-capable**. A `customer`-guard session, if present, selects the registered branch; its absence selects the guest branch. No route rejects a caller for lacking a session (§2, §5.19).
 
-### Types
+### Form Requests and response shapes
 
-```ts
-type GuestCheckoutFields = {          // §2.9.2 — the same model as §2.2, never reduced
-  fullName: string;
-  phoneNumber: string;
-  email?: string;                     // optional
-  division: string;
-  district: string;
-  areaUnitType: 'UPAZILA' | 'THANA';
-  areaUnitName: string;
-  wardUnitType: 'UNION' | 'WARD';
-  wardUnitName: string;
-  detailedAddress: string;
-  postalCode?: string;                // optional
-};
+```text
+CreateOrderRequest (Form Request)
+  idempotency_key   required|uuid           client-generated, once per checkout attempt (§3.1)
+  payment_method    required|in:BKASH,COD
+  coupon_code       nullable|string|max:64  a CODE only — never a discount or total (§8.16)
+  guest             required_without_auth|array   present only when not logged in; the §2.9.2 fields,
+                    the same model as §2.2, never reduced:
+    guest.full_name, guest.phone_number, guest.email (optional), guest.division, guest.district,
+    guest.area_unit_type (UPAZILA|THANA), guest.area_unit_name,
+    guest.ward_unit_type (UNION|WARD), guest.ward_unit_name, guest.detailed_address,
+    guest.postal_code (optional)
+  delivery_instructions nullable|string|max:500
+  (No subtotal, discount, shipping, or total field exists anywhere in this request; the
+   unknown-field rule rejects one if sent.)
 
-type CreateOrderRequest = {
-  idempotencyKey: string;             // client-generated UUID, once per checkout attempt (§3.1)
-  paymentMethod: 'BKASH' | 'COD';
-  couponCode?: string;                // a CODE only — never a discount or total (§8.16)
-  guest?: GuestCheckoutFields;        // present only when not logged in
-  deliveryInstructions?: string;
-};
-// No subtotal, discount, shipping, or total field exists anywhere in this type.
+CreateOrderResponse (JSON)
+  orderNumber, orderStatus, paymentStatus, shipmentStatus (always NOT_CREATED here),
+  subtotal, discountAmount, shippingAmount, totalAmount,
+  appliedCoupon { code, discountAmount } | null,
+  bkash? { merchantNumber, amountToSend, instructions[] },  cod? { message, amountDue }
 
-type CreateOrderResponse = {
-  orderNumber: string;
-  orderStatus: OrderStatus;
-  paymentStatus: PaymentStatus;
-  shipmentStatus: ShipmentStatus;     // always NOT_CREATED here
-  subtotal: number; discountAmount: number; shippingAmount: number; totalAmount: number;
-  appliedCoupon: { code: string; discountAmount: number } | null;
-  bkash?: { merchantNumber: string; amountToSend: number; instructions: string[] };
-  cod?: { message: string; amountDue: number };
-};
-
-type PaymentSubmissionRequest = {     // multipart when a screenshot is included
-  idempotencyKey: string;
-  transactionId?: string;
-  phoneNumber: string;               // proof of ownership for the unauthenticated, order-scoped route (spec 15); matched with the order number in one query, mismatch → the generic 404
-  // screenshot file field, optional
-};
+PaymentSubmissionRequest (multipart when a screenshot is included)
+  idempotency_key  required|uuid
+  transaction_id   nullable|string|max:64
+  phone_number     required|string   proof of ownership for the unauthenticated, order-scoped route
+                   (spec 15); matched with the order number in one query, mismatch → the generic 404
+  screenshot       nullable|file|mimetypes:image/jpeg,image/png,image/webp|max:5120
+  (at least one of transaction_id / screenshot is required)
 ```
 
-### `createOrder()` — one transaction, one order of operations
+### `OrderCreationService::createOrder()` — one transaction, one order of operations
 
-This is the most load-bearing function in the system. Everything below happens inside **one** `withTransaction` call, per §3's "Order creation is a single database transaction… If any step fails, the transaction rolls back and no order record is created."
+This is the most load-bearing function in the system. Everything below happens inside **one** `DB::transaction()` call, per §3's "Order creation is a single database transaction… If any step fails, the transaction rolls back and no order record is created."
 
 **Step 0 — Idempotency (§3.1), before the transaction.**
-`INSERT INTO idempotency_keys (key, scope, request_fingerprint, status) VALUES (…, 'IN_PROGRESS') ON CONFLICT (key) DO NOTHING`.
+`INSERT IGNORE INTO idempotency_keys (key, scope, request_fingerprint, status) VALUES (…, 'IN_PROGRESS')` (or the unique `orders.idempotency_key` in the implemented schema — see the schema precedence note). Zero affected rows means the key already exists; the existing row is then read to decide:
 - Insert succeeded → proceed.
 - Conflict with `COMPLETED` and a matching fingerprint → return the stored `response_body` unchanged. §3.1: "the backend treats a repeated request carrying the same key as the same attempt and returns the original result rather than creating a new order."
 - Conflict with `IN_PROGRESS` → `409 REQUEST_IN_PROGRESS` (an in-flight duplicate, e.g. a double-click).
@@ -286,11 +275,11 @@ This is the most load-bearing function in the system. Everything below happens i
 
 **Step 1 — Branch by caller, then validate in §2.9.3's exact order.**
 
-*Registered (session present):* re-run `evaluateProfileCompleteness()` from spec 08. Incomplete → `422 PROFILE_INCOMPLETE` with `missingFields`. §2.3 and §3 both require this to be re-run server-side regardless of what the frontend allowed. The delivery details come from the saved profile, never from the request body — a logged-in customer's request carries no address fields, so a tampered body cannot redirect their own order.
+*Registered (session present):* re-run `ProfileCompleteness::evaluate()` from spec 08. Incomplete → `422 PROFILE_INCOMPLETE` with `missingFields`. §2.3 and §3 both require this to be re-run server-side regardless of what the frontend allowed. The delivery details come from the saved profile, never from the request body — a logged-in customer's request carries no address fields, so a tampered body cannot redirect their own order.
 
 *Guest (no session):* validate `guest` in the exact order §2.9.3 prescribes, failing fast and returning the offending field(s):
 1. Required-field presence (every §2.9.2 field except email and postal code).
-2. Bangladesh phone format via `normalizeBdPhone`/`isValidBdPhone`.
+2. Bangladesh phone format via `Phone::normalize`/`Phone::isValid`.
 3. Address structure — both discriminators present and consistent with their names (§2.2).
 4. Email format, **only if** an email was supplied.
 5. *(cart validation is step 5, below)*
@@ -332,7 +321,7 @@ Initial statuses, exactly as §5.21 and §3.1/§3.2 state:
 | COD | `COD_VERIFICATION_PENDING` | `PENDING_COLLECTION` | `NOT_CREATED` |
 
 **Step 8 — Record coupon usage (§8.25, §8.26).**
-If a coupon applied, call spec 10's `recordCouponUsage(tx, …)` **inside this same transaction**. A `false` result → abort the whole transaction with the "usage limit reached" message. §8.26 fixes this at order creation, not at `CONFIRMED`; §5.21.11 confirms it is "independent of and prior to any status transition."
+If a coupon applied, call spec 10's `recordCouponUsage(…)` **inside this same transaction**. A `false` result → abort the whole transaction with the "usage limit reached" message. §8.26 fixes this at order creation, not at `CONFIRMED`; §5.21.11 confirms it is "independent of and prior to any status transition."
 
 **Step 9 — Mark the cart converted.** `carts.status = 'CONVERTED'`, `converted_order_id` set.
 
@@ -344,16 +333,16 @@ If any step fails, the transaction rolls back: no order, no order items, no usag
 
 ### bKash payment submission (§3.1)
 
-`POST /api/orders/:orderNumber/payment-submission`, idempotency-keyed, multipart when a screenshot is attached, with the 5 MB upload limit from spec 04.
+`POST /api/orders/{orderNumber}/payment-submission`, idempotency-keyed, multipart when a screenshot is attached, with the 5 MB upload limit (`LimitRequestBody:6144`) from spec 04.
 
 Order-scoped authorization without a session: the caller must present the order's phone number alongside the Order Number, matching §2.9.5's two-factor pattern — a guest has no session, so this is the only ownership proof available, and §2.9.7's non-enumeration rule applies (a mismatch returns the same generic not-found as an unknown order).
 
-Inside `withTransaction`:
+Inside `DB::transaction()`:
 1. Load the order; reject unless `payment_method = 'BKASH'`.
 2. Reject unless `payment_status` is `PENDING_VERIFICATION` or `REJECTED` — resubmission after rejection is explicitly allowed (§3.4, §5.21.2) and moves the payment back to `PENDING_VERIFICATION`.
 3. Require a `transactionId` and/or a screenshot (§3.1).
 4. Normalize and insert the `payment_submissions` row; a duplicate Transaction ID hits the unique index and returns `409 TRANSACTION_ID_ALREADY_USED` (§3.1, §5.3).
-5. Upload the screenshot to the **private** `payment-proofs` bucket (spec 06).
+5. Store the screenshot on the **private** disk through spec 06's `StorageService` (file written before the row; compensating delete on rollback).
 6. Set `payments.current_submission_id`; if the previous status was `REJECTED`, write `REJECTED → PENDING_VERIFICATION` to both `payments.status` and `orders.payment_status`, with an `order_status_history` row (§5.21.2). **`order_status` does not change** — §5.21.2: "Payment rejection does not create a new order status… the order remains `PENDING_CONFIRMATION`."
 
 Previous submissions are retained, never overwritten (§5.21.2).
@@ -394,7 +383,7 @@ Returns the enabled payment methods and the merchant bKash number, so the checko
 
 ## Frontend work
 
-Checkout under `frontend/src/app/(storefront)/checkout/`, following the `design` skill's three-step layout.
+Checkout Blade views under `resources/views/storefront/checkout/`, following the `design` skill's three-step layout. The steps are one server-rendered page with Alpine.js handling step navigation, the address cascade, coupon apply and the pricing refresh (each through the JSON routes above).
 
 **The default path.** A visitor who is not logged in lands **directly** on the guest fields (§2.9.1 step 2). There is no choice screen, no "Continue as Guest" button, no "Login for faster checkout" banner, and no register link anywhere under `/checkout` (§2). A logged-in customer sees their saved details with an edit link to the profile page.
 
@@ -412,16 +401,16 @@ Checkout under `frontend/src/app/(storefront)/checkout/`, following the `design`
 
 ## Security requirements
 
-- **No client-supplied money, ever** (§8.16, §11.8). `CreateOrderRequest` has no subtotal, discount, shipping, or total field, and `.strict()` rejects one. Every amount is computed in step 5 from catalogue prices and the coupon engine.
+- **No client-supplied money, ever** (§8.16, §11.8). `CreateOrderRequest` has no subtotal, discount, shipping, or total field, and `BaseFormRequest`'s unknown-field rule rejects one. Every amount is computed in step 5 from catalogue prices and the coupon engine.
 - **Backend re-validation is mandatory** (§2.3, §3) — profile completeness and guest fields are re-checked server-side "regardless of what the frontend allowed."
 - **Coupon revalidation from scratch** (§8.15b) — the preview is never trusted; a stale or tampered discount cannot survive placement.
 - **Transaction ID uniqueness is a database constraint** (§3.1), so a replayed proof cannot be attached to a second order even under concurrency.
-- **Payment proof lands in the private bucket** (spec 06) and is readable only via a `payment.view`-gated signed URL — this is what makes §2.9.6's and §4.16's prohibitions enforceable.
+- **Payment proof lands on the private disk** (spec 06) and is readable only via a `payment.view`-gated temporary signed URL — this is what makes §2.9.6's and §4.16's prohibitions enforceable.
 - **A customer can never set a payment or order status.** No route in this slice accepts a status field; the only statuses written are the fixed initial values. `PAID_VERIFIED` is unreachable from any customer-facing route (`security` skill §3).
 - **Guest checkout is unauthenticated by design** (§5.19) and gated by request-level field validation, not by RBAC. It is never "fixed" by adding a login gate.
 - **A logged-in customer's order uses their saved address**, not request-body fields, so a tampered body cannot redirect or alter their delivery details.
 - **Order Number is not a credential** (§2.9.7) — no endpoint returns order details on the Order Number alone; payment submission requires the phone as well, and a mismatch returns the same generic not-found as an unknown order.
-- **Upload restrictions** — content-sniffed MIME, 5 MB cap, private bucket, re-encoded, filename discarded (§11.4, §11.6).
+- **Upload restrictions** — content-sniffed MIME, 5 MB cap, private disk, re-encoded, filename discarded (§11.4, §11.6).
 - **Rate limiting** — order creation and payment submission run under the public per-IP ceiling (§11.3).
 - Payment-proof identifiers never appear in any customer-facing response.
 
@@ -443,7 +432,7 @@ Checkout under `frontend/src/app/(storefront)/checkout/`, following the `design`
 
 1. A guest with a cart `POST`s `/api/orders` with `paymentMethod: 'COD'` and valid §2.9.2 fields → 201 with an `ORD-YYYY-NNNNNN` number, `order_status: 'COD_VERIFICATION_PENDING'`, `payment_status: 'PENDING_COLLECTION'`, `shipment_status: 'NOT_CREATED'`.
 2. The same request with `paymentMethod: 'BKASH'` → `order_status: 'PENDING_CONFIRMATION'`, `payment_status: 'PENDING_VERIFICATION'`, and a `bkash` block whose `amountToSend` equals `total_amount`.
-3. Re-sending the identical request with the same `idempotencyKey` returns the **same** Order Number, and `SELECT count(*) FROM orders` is unchanged.
+3. Re-sending the identical request with the same `idempotencyKey` returns the **same** Order Number, and `Order::count()` is unchanged.
 4. Sending the same key with a different cart returns `422 IDEMPOTENCY_KEY_REUSED`.
 5. Two truly concurrent requests with one key produce exactly one order; the loser gets `409 REQUEST_IN_PROGRESS`.
 6. `CreateOrderRequest` containing `totalAmount` or `discountAmount` returns 400.
@@ -464,10 +453,10 @@ Checkout under `frontend/src/app/(storefront)/checkout/`, following the `design`
 21. No `Purchase` event fires at placement (§6.3) — asserted once spec 18 lands; until then, no such call site exists.
 22. Placing an order with an out-of-stock line returns `409 ITEMS_UNAVAILABLE`.
 23. Submitting a Transaction ID already used on another order returns `409 TRANSACTION_ID_ALREADY_USED`; a direct SQL insert of the duplicate is rejected by the unique index; casing and surrounding whitespace do not defeat it.
-24. Submitting payment with a screenshot stores it in `payment-proofs`; the object is not publicly readable.
+24. Submitting payment with a screenshot stores it on the `private` disk; the file is not reachable at any public URL.
 25. Resubmitting after a rejection moves `payment_status` from `REJECTED` to `PENDING_VERIFICATION`, leaves `order_status` at `PENDING_CONFIRMATION`, and retains the earlier submission row (§5.21.2).
 26. Three `order_status_history` rows exist immediately after creation, one per status kind.
-27. `grep -ri "register\|sign in\|log in\|continue as guest" frontend/src/app/\(storefront\)/checkout` returns nothing (§2, §2.9.1).
+27. `grep -ri "register\|sign in\|log in\|continue as guest" resources/views/storefront/checkout` returns nothing (§2, §2.9.1).
 28. The order confirmation page shows the Order Number and a Track Order link whose copy does not claim tracking is available yet (§4.14.7), and prompts no account creation (§2.9.8).
 29. At 375px every checkout step renders with sticky actions, 44px controls, and no horizontal scroll.
 

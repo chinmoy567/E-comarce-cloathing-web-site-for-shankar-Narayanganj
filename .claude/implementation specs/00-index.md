@@ -34,8 +34,8 @@ These files describe **how to build**, in the order it must be built. The PRDs r
 | 18 | Meta Pixel and Conversions API | 08-analytics §6.1–6.9; 10-coupon §8.31; 13-cms §13.16 | 01, 04, 07, 09, 11, 12 | Dual-channel events with a shared `event_id`, `Purchase` firing exactly once on the `CONFIRMED` transition with the discounted total, hashed identifiers, and full failure isolation. |
 | 19 | WhatsApp Click-to-Chat Button | 12-whatsapp §12.1–12.8 | 07, 09 | One helper and one component building a `wa.me` link from the canonical product URL, stock-driven button pairing, fail-closed config — no backend, no dependency. |
 | 20 | Analytics and Business Reports | 05-admin §5.9; 06-rbac §5.18; 10-coupon §8.29, §8.30; 11-security §11.4 | 01–05, 10–14 | All seven §5.9 report groups, bounded and paginated, with one stated revenue-recognition rule, aggregate-only customer data, and asynchronous CSV export. |
-| 23 | Conversion to Laravel + Blade + MySQL on Shared cPanel Hosting | 01-overview §1.0, §1.1; 11-security §11.2–11.9; all PRDs (behaviour must not change) | 01–21 (current implementation) | Target architecture and hosting limits, Laravel layout, module mapping from Express/Next.js, full PostgreSQL → MySQL schema mapping, Supabase → MySQL data migration with verification and rollback, sessions/CSRF/limits/uploads, integrations, Blade SEO, cPanel deployment and backups. |
 | 21 | Shipping Fee Computation | *(no PRD defines it)* — implements the charge assumed by 10-coupon §8.14c, §8.15c, §8.16a/b; 03-payment §3.9; 02-customer §2.2; 04-courier §4.2 | 01, 02, 03, 09 | The one authority for `shipping_amount`: an admin-managed zone/rate table (district + metropolitan discriminator), free-shipping thresholds, and `computeShipping()`. Built **before 11**, which calls it. |
+| 23 | Conversion to Laravel + Blade + MySQL on Shared cPanel Hosting | 01-overview §1.0, §1.1; 11-security §11.2–11.9; all PRDs (behaviour must not change) | 01–21 (current implementation) | Target architecture and hosting limits, Laravel layout, module mapping from Express/Next.js, full PostgreSQL → MySQL schema mapping, Supabase → MySQL data migration with verification and rollback, sessions/CSRF/limits/uploads, integrations, Blade SEO, cPanel deployment and backups. |
 
 ---
 
@@ -123,5 +123,7 @@ Decided while adding the frontend detail to specs 14–21; each is recorded wher
 | Metropolitan shipping zones key off the Upazila/Thana discriminator (`THANA` = metropolitan); the client sends `areaUnitType`, never a boolean. | 21 |
 | `Purchase` event id is `purchase:<order_number>`; customer order payloads return `purchaseEventId`. | 15, 18 |
 | Guest payment resubmission carries `phoneNumber` as proof of ownership. | 11, 15 |
-| Report days are Asia/Dhaka calendar days; the range cap is served by `GET /api/admin/reports/config`. | 20 |
+| Report days are Asia/Dhaka calendar days; the range cap is served by `GET /admin/reports/config`. | 20 |
 | `CUSTOM_CONTENT.body` is server-sanitized HTML rendered as such; "escape at render" applies to all other text. | 17 |
+| Laravel migrations reproduce the **final implemented schema** (spec 23 §4, built from `backend/migrations/`), so imported data fits. Where a spec's original table design differs from what was implemented (e.g. spec 11's payment tables), the implemented schema wins and the spec's behaviour rules still apply. | 02–21, 23 |
+| Field shapes written as `field: type` inside `text` blocks describe the arrays passed to Blade views or returned as JSON; they are notation, not TypeScript. | all |

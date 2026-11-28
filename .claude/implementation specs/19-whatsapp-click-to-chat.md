@@ -9,10 +9,10 @@ After this slice the product detail page carries a **Chat on WhatsApp** button b
 - `12-whatsapp-contact.md` §12.1 — a plain Click-to-Chat (`wa.me`) link; **no Messenger, no Telegram, no WhatsApp Business/Cloud API, and no backend endpoint**; a frontend-only feature.
 - `12-whatsapp-contact.md` §12.2 — the explicit out-of-scope list: Messenger, Telegram, WhatsApp Business/Cloud API (no templates, webhooks, Meta Business integration, or backend SDK), and **no new backend API endpoint** — `wa.me` is a plain URL needing no server round-trip.
 - `12-whatsapp-contact.md` §12.3 — the button appears on the **product detail page** alongside the primary purchase action: in stock → **Buy Now + Chat on WhatsApp**; out of stock → **Add to Wishlist + Chat on WhatsApp** (no Buy Now), consistent with the existing Out of Stock display rule.
-- `12-whatsapp-contact.md` §12.4 — the number comes from a single environment/configuration variable (e.g. `NEXT_PUBLIC_WHATSAPP_NUMBER`), referenced from a shared constant/helper and **never hard-coded inline** in page or component files; it is inherently public and that is acceptable — the requirement is *single source of truth*, not secrecy; stored in international format without symbols or a leading `+` (e.g. `8801XXXXXXXXX`), validated once at startup/build or via a shared helper rather than ad hoc at each usage site; **if the variable is unset or empty the button is not rendered (fail closed)**, and the condition is logged/flagged in development builds.
+- `12-whatsapp-contact.md` §12.4 — the number comes from a single environment/configuration variable (`WHATSAPP_NUMBER` in `.env`, read as `config('site.whatsapp_number')`), referenced from a shared constant/helper and **never hard-coded inline** in page or component files; it is inherently public and that is acceptable — the requirement is *single source of truth*, not secrecy; stored in international format without symbols or a leading `+` (e.g. `8801XXXXXXXXX`), validated once at startup/build or via a shared helper rather than ad hoc at each usage site; **if the variable is unset or empty the button is not rendered (fail closed)**, and the condition is logged/flagged in development builds.
 - `12-whatsapp-contact.md` §12.5 — the link format `https://wa.me/<NUMBER>?text=<URL-ENCODED MESSAGE>`; the message template; the field table (product name always; SKU/product ID only if present; size/variant and colour/variant only if the product has them and one is selected; product URL always, from `window.location.href` **or the canonical product URL per §1.1's SEO rules**; a fixed availability question always); the message is passed through **`encodeURIComponent`, not manual string replacement**, so punctuation, spaces, and non-ASCII (e.g. Bangla) product names encode correctly; an unavailable field is **omitted cleanly** — no literal placeholder, no "undefined"/"null".
 - `12-whatsapp-contact.md` §12.6 — clicking opens the URL in a new tab (`target="_blank"` with `rel="noopener noreferrer"`) so the customer keeps their place; mobile hands off to the app and desktop opens WhatsApp Web — **native `wa.me` behaviour requiring no platform-detection code**; the button is a **plain anchor/link element**, not a JavaScript `window.open` popup, so it works with popup blockers and with JS disabled where feasible.
-- `12-whatsapp-contact.md` §12.7 — a **single shared helper/component** (`buildWhatsAppLink(product, selectedVariant)` or `<WhatsAppChatButton />`) used everywhere, rather than duplicated link construction; **no new npm dependency** — template string plus `encodeURIComponent`, both native; do not add a WhatsApp SDK or chat-widget package; styling follows the existing design system and mobile-first rules, sitting alongside Buy Now / Add to Wishlist rather than as a floating chat widget.
+- `12-whatsapp-contact.md` §12.7 — a **single shared helper/component** (`WhatsAppLink::build($product, $selectedVariant)` and `<x-whatsapp-chat-button>`) used everywhere, rather than duplicated link construction; **no new npm dependency** — template string plus `encodeURIComponent`, both native; do not add a WhatsApp SDK or chat-widget package; styling follows the existing design system and mobile-first rules, sitting alongside Buy Now / Add to Wishlist rather than as a floating chat widget.
 - `12-whatsapp-contact.md` §12.8 — **no customer personal data** in the pre-filled message (no name, phone, address, or order history) — only product information and a generic availability question; the number is configuration, not a secret, but still follows the single-source-of-truth discipline per §11.9; **no tracking pixel, analytics event payload, or third-party script** is added beyond what the project's existing analytics may already capture as a normal outbound-link click — no bespoke WhatsApp-specific tracking.
 - `05-admin-operations.md` §5.1 — `Out of Stock` is derived from stock data, which is what drives §12.3's button pairing.
 - `01-overview.md` §1.1 — canonical URLs, which §12.5 allows as the product URL source.
@@ -29,14 +29,14 @@ No backend dependency of any kind — §12.1 and §12.2 both state the feature a
 
 **In scope**
 
-- `buildWhatsAppLink()` — the single link-construction helper.
-- `<WhatsAppChatButton />` — the single shared component.
+- `WhatsAppLink::build()` — the single link-construction helper (PHP).
+- `<x-whatsapp-chat-button>` — the single shared Blade component.
 - Configuration reading and one-time validation of the number.
 - Placement on the product detail page with the stock-driven pairing.
 
 **Out of scope / deferred**
 
-- Everything in §12.2: Messenger, Telegram, WhatsApp Business/Cloud API, message templates, webhooks, Meta Business account integration, any backend WhatsApp SDK, and any new backend endpoint.
+- Everything in §12.2: Messenger, Telegram, WhatsApp Business/Cloud API, message templates, webhooks, Meta Business account integration, any WhatsApp SDK or package, and any new route or endpoint.
 - A site-wide floating chat widget — §12.7 scopes this to the product-page contact button only.
 - WhatsApp-specific analytics — §12.8 forbids a bespoke tracking integration.
 - Placement anywhere other than the product detail page — §12.3 names that page specifically.
@@ -55,32 +55,33 @@ The only server-side involvement is the absence of one: the product data the mes
 
 ### Configuration (§12.4)
 
-`frontend/src/lib/whatsapp.ts` is the **only** place the number is read:
+`config/site.php` (`'whatsapp_number' => env('WHATSAPP_NUMBER')`) is the **only** place the number is read, and `App\Support\WhatsAppLink` is the only class that uses it:
 
-```ts
-const RAW = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? '';
+```php
+final class WhatsAppLink
+{
+    /** International format, no symbols, no leading '+' — e.g. 8801XXXXXXXXX (§12.4). */
+    private const PATTERN = '/^[1-9]\d{7,15}$/';
 
-/** International format, no symbols, no leading '+' — e.g. 8801XXXXXXXXX (§12.4). */
-const WHATSAPP_NUMBER_PATTERN = /^[1-9]\d{7,15}$/;
-
-export const whatsappNumber: string | null = (() => {
-  const trimmed = RAW.trim();
-  if (!trimmed) return null;
-  if (!WHATSAPP_NUMBER_PATTERN.test(trimmed)) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn('[whatsapp] NEXT_PUBLIC_WHATSAPP_NUMBER is set but not in the required ' +
-                   'international format (digits only, no leading +). The Chat on WhatsApp ' +
-                   'button will not render.');
+    public static function number(): ?string
+    {
+        static $number = false;                       // validated once per request
+        if ($number === false) {
+            $raw = trim((string) config('site.whatsapp_number'));
+            $number = preg_match(self::PATTERN, $raw) ? $raw : null;
+            if ($raw !== '' && $number === null && app()->isLocal()) {
+                Log::warning('[whatsapp] WHATSAPP_NUMBER is set but not in the required international '
+                    . 'format (digits only, no leading +). The Chat on WhatsApp button will not render.');
+            }
+        }
+        return $number;
     }
-    return null;
-  }
-  return trimmed;
-})();
 
-export const isWhatsAppEnabled = whatsappNumber !== null;
+    public static function enabled(): bool { return self::number() !== null; }
+}
 ```
 
-Validated **once** at module evaluation, not at each usage site (§12.4). Unset, empty, or malformed all resolve to `null`, and the button then does not render — §12.4's fail-closed rule: "no broken link shown to customers." The development-only warning satisfies "this condition is logged/flagged in development builds," and is silent in production so the console carries nothing in front of customers.
+Validated **once** per request inside `WhatsAppLink::number()`, not at each usage site (§12.4). Unset, empty, or malformed all resolve to `null`, and the button then does not render — §12.4's fail-closed rule: "no broken link shown to customers." The local-only log warning satisfies "this condition is logged/flagged in development builds," and nothing is logged or shown in production.
 
 The number being public in the rendered page is expected and acceptable (§12.4) — it is a contact number, exactly like a "Call us" link. The requirement this code satisfies is single source of truth, not secrecy.
 
@@ -88,29 +89,23 @@ The number being public in the rendered page is expected and acceptable (§12.4)
 
 The single helper — nothing else in the codebase builds a `wa.me` URL:
 
-```ts
-export type WhatsAppLinkInput = {
-  productName: string;
-  productSku: string | null;
-  selectedSize: string | null;
-  selectedColour: string | null;
-  canonicalUrl: string;
-};
+```php
+// App\Support\WhatsAppLink (continued)
+public static function build(string $productName, ?string $productSku, ?string $selectedSize,
+                             ?string $selectedColour, string $canonicalUrl): ?string
+{
+    if (! self::enabled()) return null;
 
-export function buildWhatsAppLink(input: WhatsAppLinkInput): string | null {
-  if (!whatsappNumber) return null;
+    $parts = ["Hello, I am interested in {$productName}."];
+    if ($productSku) $parts[] = "Product ID: {$productSku}.";
 
-  const parts: string[] = [`Hello, I am interested in ${input.productName}.`];
-  if (input.productSku) parts.push(`Product ID: ${input.productSku}.`);
+    $variantBits = array_values(array_filter([$selectedSize, $selectedColour]));
+    if ($variantBits) $parts[] = implode(', ', $variantBits).'.';
 
-  const variantBits = [input.selectedSize, input.selectedColour].filter(Boolean);
-  if (variantBits.length) parts.push(`${variantBits.join(', ')}.`);
+    $parts[] = 'Is this product available?';
+    $parts[] = $canonicalUrl;
 
-  parts.push('Is this product available?');
-  parts.push(input.canonicalUrl);
-
-  const message = parts.join(' ');
-  return `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
+    return 'https://wa.me/'.self::number().'?text='.rawurlencode(implode(' ', $parts));
 }
 ```
 
@@ -127,24 +122,26 @@ Against §12.5's field table:
 
 Clean omission is achieved by building an array of complete clauses and joining, so an absent field contributes no fragment at all — §12.5's "the template does not leave literal placeholder text like 'Product ID: ' with nothing after it, or 'undefined'/'null' in the output."
 
-`encodeURIComponent` is applied to the assembled message, never manual replacement (§12.5), so spaces, punctuation, `&`, `#`, and non-ASCII Bangla product names all encode correctly.
+`rawurlencode()` (RFC 3986, `%20` for spaces — the same encoding `encodeURIComponent` produces) is applied to the assembled message, never manual replacement (§12.5), so spaces, punctuation, `&`, `#`, and non-ASCII Bangla product names (UTF-8) all encode correctly.
 
-**Canonical URL over `window.location.href`.** §12.5 permits either, and the `seo` skill §4 resolves it: "WhatsApp Click-to-Chat's product URL uses this same canonical product URL, not `window.location.href` if that would differ from canonical — keep this one source of truth." The helper therefore takes the canonical URL produced by spec 07's builder. This also means the link is correct when the page was reached with tracking query parameters, which `window.location.href` would have carried into the message.
+**Canonical URL over `window.location.href`.** §12.5 permits either, and the `seo` skill §4 resolves it: "WhatsApp Click-to-Chat's product URL uses this same canonical product URL, not `window.location.href` if that would differ from canonical — keep this one source of truth." The helper therefore takes the canonical URL produced by spec 07's `SiteUrl::canonical()`. This also means the link is correct when the page was reached with tracking query parameters, which `window.location.href` would have carried into the message.
 
 ### The component (§12.6, §12.7)
 
-```tsx
-export function WhatsAppChatButton({ href }: { href: string | null }) {
-  if (!href) return null;                    // fail closed (§12.4)
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="btn-secondary">
-      Chat on WhatsApp
-    </a>
-  );
-}
+Because the message depends on the selected size and colour, the product controller builds one link per active variant (the variant list is small) with `WhatsAppLink::build()` and passes the map `variantId → href` plus a default `href` (no variant selected) to the view. The Alpine.js variant selector only **picks** the matching `href` from that map; no `wa.me` URL is ever assembled in JavaScript, so there is still exactly one helper.
+
+```blade
+{{-- resources/views/components/whatsapp-chat-button.blade.php --}}
+@props(['href' => null])
+@if ($href)                                   {{-- fail closed (§12.4) --}}
+  <a href="{{ $href }}" x-bind:href="whatsappHref ?? @js($href)" target="_blank" rel="noopener noreferrer"
+     {{ $attributes->merge(['class' => 'btn-secondary']) }}>
+    Chat on WhatsApp<span class="sr-only"> (opens in a new tab)</span>
+  </a>
+@endif
 ```
 
-- A **plain anchor**, not `window.open` (§12.6) — it survives popup blockers, supports middle-click and long-press, and works with JavaScript disabled when the link is built during server render.
+- A **plain anchor**, not `window.open` (§12.6) — it survives popup blockers, supports middle-click and long-press, and works with JavaScript disabled, because the link is built during server render.
 - `target="_blank"` with `rel="noopener noreferrer"` (§12.6) so the customer keeps their place on the product page.
 - **No platform detection** (§12.6) — `wa.me` itself hands off to the app on mobile and to WhatsApp Web on desktop; writing detection code would duplicate behaviour the URL already provides.
 - One component used everywhere this feature appears (§12.7).
@@ -171,36 +168,36 @@ The link is rebuilt whenever variant selection changes, so the message always re
 
 ### No new dependency (§12.7)
 
-Template string plus `encodeURIComponent`, both native. No WhatsApp SDK, no chat-widget package, no icon library added for this — if an icon is used, it comes from the project's existing icon set.
+PHP string building plus `rawurlencode()`, both native. No WhatsApp SDK, no chat-widget package, no icon library added for this — if an icon is used, it comes from the project's existing icon set.
 
 ### Frontend gap audit (additions only — nothing above is changed)
 
-The section above stays as written. It was audited against the cross-cutting frontend contract (pages, states, accessibility, touch targets, analytics, "must not"). It already specifies the route (the product detail page), audience (public), data source (none — no API call), analytics (none) and the prohibitions (§12.8). These are the only gaps, each a small, frontend-only addition to the existing `components/WhatsAppChatButton.tsx`:
+The section above stays as written. It was audited against the cross-cutting frontend contract (pages, states, accessibility, touch targets, analytics, "must not"). It already specifies the route (the product detail page), audience (public), data source (none — no API call), analytics (none) and the prohibitions (§12.8). These are the only gaps, each a small addition to the `<x-whatsapp-chat-button>` Blade component:
 
 | # | Gap | Addition |
 | --- | --- | --- |
-| 1 | The link opens a new tab but nothing announces that to assistive technology. | Append a visually hidden `<span className="sr-only"> (opens in a new tab)</span>` inside the anchor. The visible label stays exactly "Chat on WhatsApp" (§12.3), so the accessible name still begins with it. |
+| 1 | The link opens a new tab but nothing announces that to assistive technology. | Append a visually hidden `<span class="sr-only"> (opens in a new tab)</span>` inside the anchor. The visible label stays exactly "Chat on WhatsApp" (§12.3), so the accessible name still begins with it. |
 | 2 | Touch target: the spec fixes 44px; the primary action beside it (`Buy Now`) is 48px, so the row is uneven and the 48px recommendation of the `design` skill is not met. | Use `min-h-[48px]` for the WhatsApp link, matching the primary action in the same row. 44px remains the floor for any other secondary control. |
-| 3 | Colour is hard-coded (`border-[#DC143C]`, `text-[#DC143C]`, `bg-white`) while the rest of the storefront uses design tokens (`border-primary`, `text-primary`, `bg-background`, as `Button.tsx` and the wishlist link already do). | Use the token classes so the palette has one source. Same visual result; still no WhatsApp green. |
+| 3 | Colour is hard-coded (`border-[#DC143C]`, `text-[#DC143C]`, `bg-white`) while the rest of the storefront uses design tokens (`border-primary`, `text-primary`, `bg-background`, as the shared button component and the wishlist link do). | Use the token classes so the palette has one source. Same visual result; still no WhatsApp green. |
 | 4 | No visible keyboard focus style is specified. | Add the design skill's 2px primary focus outline (`focus-visible`), with 2px offset. |
-| 5 | The side-by-side layout breakpoint is `sm` (640px) in the component; §12.7/acceptance 21 and the design breakpoints put the switch at 768px (`md`). | Stack and full width below `md`, auto width side-by-side from `md`; 8px gap (`gap-sm`) between the two buttons at every width. |
-| 6 | The "no analytics on click" rule (§12.8, acceptance 18) is stated but not guarded in the component. | The component has no `onClick`, no `track()` call and imports nothing from `lib/analytics.ts`; keep it a pure anchor. |
+| 5 | The original Next.js component switched layout at `sm` (640px); §12.7/acceptance 21 and the design breakpoints put the switch at 768px (`md`). | Stack and full width below `md`, auto width side-by-side from `md`; 8px gap (`gap-sm`) between the two buttons at every width. |
+| 6 | The "no analytics on click" rule (§12.8, acceptance 18) is stated but not guarded in the component. | The component has no `@click`/`x-on:click`, no `track()` call and does not load `resources/js/analytics.js`; keep it a pure anchor. |
 | 7 | States are not enumerated. | Loading/empty/error/success/disabled/double-click are **not applicable**: there is no request. The only state is fail-closed — `href === null` renders nothing and leaves the page otherwise unchanged. Double-click is harmless: a second click opens a second tab. |
 | 8 | Roles and 403. | None: public, no backend call, so no permission or 403 case exists. |
 
-Access, data and "must not" are unchanged: public; the only input is `buildWhatsAppLink()`'s `href` built from page data already on screen; the component must never read the env var, build a `wa.me` URL, call `window.open`, include customer data, or be rendered as a floating widget.
+Access, data and "must not" are unchanged: public; the only input is the `href` built by `WhatsAppLink::build()` built from page data already on screen; the component must never read the config value, build a `wa.me` URL, call `window.open`, include customer data, or be rendered as a floating widget.
 
 #### Existing code to reconcile
 
-`components/product/ProductDetail.tsx` already derives `isOutOfStock`, passes the canonical URL, rebuilds the link on variant change, and shows `Buy Now`/`Add to Wishlist` per §12.3. Its three action controls use different heights (48px Buy Now, 44px Wishlist and WhatsApp); aligning the secondary pair to the primary's 48px is part of gap 2. No backend change is involved.
+The original Next.js `ProductDetail.tsx` derived `isOutOfStock`, passed the canonical URL, rebuilt the link on variant change, and showed `Buy Now`/`Add to Wishlist` per §12.3, but used different heights for its three action controls (48px Buy Now, 44px Wishlist and WhatsApp). The Blade product page (spec 07) keeps the behaviour and aligns the secondary pair to the primary's 48px (gap 2). No new route is involved.
 
-#### Backend gaps
+#### Server gaps
 
-None. This slice has no backend (§12.2).
+None. This slice adds no route, table or endpoint (§12.2); it is one config value, one helper class and one Blade component.
 
 #### Spec-vs-spec note (decision in Decisions)
 
-Acceptance 5 and 10 write the product URL as `/p/premium-t-shirt`; the implemented product route is `/product/[slug]` (spec 07 says `/p/[slug]`). The helper takes whatever canonical URL the page passes, so the feature is unaffected, but the acceptance examples should be read against the real route.
+Acceptance 5 and 10 write the product URL as `/p/premium-t-shirt`; the product route is `/product/{slug}` (spec 07). The helper takes whatever canonical URL the page passes, so the feature is unaffected, but the acceptance examples should be read against the real route.
 
 #### Decisions
 
@@ -212,7 +209,7 @@ Acceptance 5 and 10 write the product URL as `/p/premium-t-shirt`; the implement
 - **No personal data in the message** (§12.8) — the input type carries only product fields. Name, phone, address, email, cart contents, and order history have no representation in `WhatsAppLinkInput`, so including them would require deliberately changing the type. The customer types anything further themselves inside WhatsApp.
 - **`rel="noopener noreferrer"`** (§12.6) prevents the opened tab from accessing `window.opener` and suppresses the `Referer` header.
 - **Fail closed** (§12.4) — an unset or malformed number renders no button rather than a broken `wa.me/` link.
-- **Correct encoding** (§12.5) — `encodeURIComponent` on the whole message means a product name containing `&`, `#`, or a quote cannot truncate or corrupt the query string; the message is a `text` parameter to a third-party URL, not markup, so there is no injection surface beyond correct encoding.
+- **Correct encoding** (§12.5) — `rawurlencode()` on the whole message means a product name containing `&`, `#`, or a quote cannot truncate or corrupt the query string; the message is a `text` parameter to a third-party URL, not markup, so there is no injection surface beyond correct encoding.
 - **No secret involved** (§12.4) — the number is configuration, deliberately public, and its handling follows §11.9's single-source-of-truth discipline rather than a secrecy requirement.
 - **No third-party script** (§12.8) — the feature adds no script tag, so the CSP needs no new `script-src` entry. Only a link is rendered.
 - **No new attack surface on the backend** — there is no endpoint to attack (§12.2).
@@ -227,7 +224,7 @@ Not applicable in the usual sense — this slice writes no data, creates no orde
 
 ## Acceptance criteria
 
-1. With `NEXT_PUBLIC_WHATSAPP_NUMBER=8801712345678`, the product detail page renders a **Chat on WhatsApp** button whose `href` is `https://wa.me/8801712345678?text=…`.
+1. With `WHATSAPP_NUMBER=8801712345678` in `.env`, the product detail page renders a **Chat on WhatsApp** button whose `href` is `https://wa.me/8801712345678?text=…`.
 2. With the variable unset or empty, **no button renders**, no broken link appears, and the page is otherwise unchanged (§12.4).
 3. With a malformed value (`+8801712345678`, `880-171-234-5678`, or `abc`), no button renders and a development-mode console warning appears; in a production build the warning is absent (§12.4).
 4. For an **in-stock** product the action row shows **Buy Now** and **Chat on WhatsApp**; for an **out-of-stock** product it shows **Add to Wishlist** and **Chat on WhatsApp**, with **no Buy Now** (§12.3).
@@ -237,12 +234,12 @@ Not applicable in the usual sense — this slice writes no data, creates no orde
 8. Changing the selected size updates the `href` without a page reload.
 9. A product named `Men's Panjabi & Cap — "Eid" Special` and one with a Bangla name both produce a correctly encoded URL that opens in WhatsApp with the name intact (§12.5).
 10. The product URL in the message is the **canonical** URL — reaching the page with `?utm_source=fb` still yields the clean canonical URL, not `window.location.href` (`seo` §4, §12.5).
-11. The rendered element is an `<a>` with `target="_blank"` and `rel="noopener noreferrer"`; no `window.open` call exists in the component (§12.6).
+11. The rendered element is an `<a>` with `target="_blank"` and `rel="noopener noreferrer"`; no `window.open` call exists anywhere in the views or scripts (§12.6).
 12. With JavaScript disabled, the server-rendered link is present and clickable (§12.6).
-13. `grep -r "wa.me" frontend/src` matches **only** `lib/whatsapp.ts` (§12.7).
-14. `grep -r "NEXT_PUBLIC_WHATSAPP_NUMBER" frontend/src` matches **only** `lib/whatsapp.ts` (§12.4).
+13. `grep -r "wa.me" app resources` matches **only** `app/Support/WhatsAppLink.php` (§12.7).
+14. `grep -r "WHATSAPP_NUMBER\|whatsapp_number" app resources config` matches **only** `config/site.php` and `app/Support/WhatsAppLink.php` (§12.4).
 15. `git diff` for this slice adds **no** dependency to `package.json` (§12.7).
-16. `git diff` for this slice touches **no** file under `backend/` and adds no migration (§12.1, §12.2).
+16. The diff for this slice adds no migration, no route and no controller action beyond passing the links to the product view (§12.1, §12.2).
 17. The message contains no customer name, phone, email, address, cart contents, or order reference (§12.8).
 18. No new analytics event fires on click; spec 18's event taxonomy is unchanged (§12.8).
 19. No new script tag or CSP origin is added (§12.8).
@@ -256,7 +253,7 @@ Per the `test` skill §5 — this is a presentational, no-business-logic feature
 1. **Message composition with every field present** (§12.5) — the decoded text matches the documented template exactly.
 2. **SKU omitted cleanly** (§12.5) — no `Product ID:` fragment, no empty clause, no `undefined`.
 3. **Variant omitted cleanly** (§12.5) — no variant clause when nothing is selected; size-only and colour-only cases each covered, since §12.5 makes them independently optional.
-4. **Encoding correctness** (§12.5) — names containing spaces, `&`, `#`, `?`, quotes, and Bangla characters all round-trip through `decodeURIComponent` unchanged. This is the rule §12.5 singles out by insisting on `encodeURIComponent` over manual replacement.
+4. **Encoding correctness** (§12.5) — names containing spaces, `&`, `#`, `?`, quotes, and Bangla characters all round-trip through `rawurldecode()` unchanged. This is the rule §12.5 singles out by insisting on `encodeURIComponent` over manual replacement.
 5. **Canonical URL used** (§12.5, `seo` §4) — a page loaded with query parameters produces the canonical URL in the message.
 6. **Fail closed** (§12.4) — unset, empty, whitespace-only, and malformed values each produce a `null` link and no rendered button.
 7. **Number format validation** (§12.4) — a leading `+`, dashes, spaces, and non-digits are all rejected; a valid international number is accepted; validation runs once, not per call.

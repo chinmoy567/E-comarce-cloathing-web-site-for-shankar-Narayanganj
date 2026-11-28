@@ -28,9 +28,9 @@ Because the number affects **every order total, the bKash amount the customer is
 
 ## Depends on
 
-- **01** — config loading, error taxonomy, migration runner.
+- **01** — config loading, exception taxonomy, Laravel migrations.
 - **02** — the address columns (`division`, `district`) zone resolution reads; `audit_logs`.
-- **03** — `requirePermission()` for the admin endpoints.
+- **03** — permission gates (`can:system.configure`) for the admin routes.
 - **09** — `resolveCartForPricing()` supplies the merchandise subtotal this function may read.
 
 **Consumed by 11** (the order-creation transaction) and, through the stored `orders.shipping_amount`, by 12, 13, 14 and 20. Build this **before 11**, or build 11's `computeShipping()` as the stub it already describes and replace it here.
@@ -61,14 +61,14 @@ Because the number affects **every order total, the bKash amount the customer is
 
 | Column | Type | Constraints | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | PK | `gen_random_uuid()` | |
-| `code` | `text` | NOT NULL, UNIQUE | — | `INSIDE_DHAKA`, `DHAKA_SUBURB`, `OUTSIDE_DHAKA` in the seed |
-| `name` | `text` | NOT NULL | — | Display label shown at checkout |
-| `is_default` | `boolean` | NOT NULL | `false` | The fallback zone when no rule matches |
-| `sort_order` | `integer` | NOT NULL | `0` | Admin display order |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL | `now()` | |
+| `id` | `char(36)` | PK | UUID | |
+| `code` | `varchar(255)` | NOT NULL, UNIQUE | — | `INSIDE_DHAKA`, `DHAKA_SUBURB`, `OUTSIDE_DHAKA` in the seed |
+| `name` | `varchar(255)` | NOT NULL | — | Display label shown at checkout |
+| `is_default` | `tinyint(1)` | NOT NULL | `0` | The fallback zone when no rule matches |
+| `sort_order` | `int` | NOT NULL | `0` | Admin display order |
+| `created_at` / `updated_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
 
-- **`CREATE UNIQUE INDEX ON shipping_zones ((is_default)) WHERE is_default`** — exactly one default zone can exist. This is what makes "every address resolves to some zone" a structural guarantee rather than a hope.
+- **`UNIQUE (default_flag)`** on the stored generated column `default_flag tinyint AS (IF(is_default, 1, NULL)) STORED` — exactly one default zone can exist (MySQL has no partial indexes; spec 23 §4.2). This is what makes "every address resolves to some zone" a structural
 
 ### `shipping_zone_districts`
 
@@ -76,9 +76,9 @@ Maps an address to a zone by district — the coarsest unit that is both present
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
-| `zone_id` | `uuid` | NOT NULL, FK → `shipping_zones(id)` ON DELETE CASCADE | |
-| `district` | `text` | NOT NULL | Matched case-insensitively against `addresses.district` |
-| `metro_only` | `boolean` | NOT NULL, default `false` | When true the rule applies only if the address discriminator says metropolitan (Thana/Ward), which is how "Dhaka city" is separated from "Dhaka district" |
+| `zone_id` | `char(36)` | NOT NULL, FK → `shipping_zones(id)` ON DELETE CASCADE | |
+| `district` | `varchar(255)` | NOT NULL | Matched case-insensitively against `addresses.district` |
+| `metro_only` | `tinyint(1)` | NOT NULL, default `false` | When true the rule applies only if the address discriminator says metropolitan (Thana/Ward), which is how "Dhaka city" is separated from "Dhaka district" |
 
 - **PK `(district, metro_only)`** — one district cannot map to two zones at the same metro specificity, so resolution can never be ambiguous.
 - Index on `zone_id`.
@@ -89,14 +89,14 @@ One active rate row per zone. Kept separate from the zone so a rate change is an
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | PK | |
-| `zone_id` | `uuid` | NOT NULL, FK → `shipping_zones(id)` | |
-| `strategy` | `text` | NOT NULL, `CHECK (strategy IN ('FLAT','FREE','FREE_OVER_THRESHOLD'))` | |
-| `flat_amount` | `numeric(12,2)` | NOT NULL, `CHECK (flat_amount >= 0)` | The charge; `0` when `FREE` |
-| `free_over_amount` | `numeric(12,2)` | NULL, `CHECK (free_over_amount IS NULL OR free_over_amount >= 0)` | Required iff `strategy = 'FREE_OVER_THRESHOLD'` |
-| `effective_from` | `timestamptz` | NOT NULL, default `now()` | |
-| `created_by` | `uuid` | NULL, FK → `users(id)` | |
-| `created_at` | `timestamptz` | NOT NULL, default `now()` | |
+| `id` | `char(36)` | PK | |
+| `zone_id` | `char(36)` | NOT NULL, FK → `shipping_zones(id)` | |
+| `strategy` | `varchar(255)` | NOT NULL, `CHECK (strategy IN ('FLAT','FREE','FREE_OVER_THRESHOLD'))` | |
+| `flat_amount` | `decimal(12,2)` | NOT NULL, `CHECK (flat_amount >= 0)` | The charge; `0` when `FREE` |
+| `free_over_amount` | `decimal(12,2)` | NULL, `CHECK (free_over_amount IS NULL OR free_over_amount >= 0)` | Required iff `strategy = 'FREE_OVER_THRESHOLD'` |
+| `effective_from` | `datetime(6)` | NOT NULL, default `CURRENT_TIMESTAMP(6)` | |
+| `created_by` | `char(36)` | NULL, FK → `users(id)` | |
+| `created_at` | `datetime(6)` | NOT NULL, default `CURRENT_TIMESTAMP(6)` | |
 
 - **`CHECK ((strategy = 'FREE_OVER_THRESHOLD') = (free_over_amount IS NOT NULL))`** — the threshold is all-or-nothing, mirroring §8.4b's treatment of `maximum_discount_amount`.
 - Index on `(zone_id, effective_from DESC)` — backs "the current rate for this zone".
@@ -122,7 +122,7 @@ Add one snapshot column for explainability:
 
 | Column | Type | Constraints | Notes |
 | --- | --- | --- | --- |
-| `shipping_zone_code` | `text` | NULL | The zone code used at order time; snapshot, never recalculated (§8.23's pattern) |
+| `shipping_zone_code` | `varchar(255)` | NULL | The zone code used at order time; snapshot, never recalculated (§8.23's pattern) |
 
 ---
 
@@ -130,29 +130,34 @@ Add one snapshot column for explainability:
 
 ### `computeShipping()`
 
-```ts
-type ShippingInput = {
-  address: { division: string; district: string; isMetropolitan: boolean };
-  merchandiseSubtotal: number;   // AFTER coupon discount — see the ordering note below
-  now: Date;                     // server clock only (§8.5's discipline)
-};
+```php
+// App\Services\Shipping\ShippingCalculator
+final readonly class ShippingInput {
+    public function __construct(
+        public array $address,               // ['division' => ..., 'district' => ..., 'is_metropolitan' => bool]
+        public string $merchandiseSubtotal,  // AFTER coupon discount — see the ordering note below (decimal string)
+        public CarbonImmutable $now,         // server clock only (§8.5's discipline)
+    ) {}
+}
 
-type ShippingQuote = {
-  zoneCode: string;
-  zoneName: string;
-  amount: number;                // >= 0, 2dp
-  freeShippingApplied: boolean;
-  freeShippingRemaining: number | null;  // for the "spend ৳X more" checkout hint
-};
+final readonly class ShippingQuote {
+    public function __construct(
+        public string $zoneCode,
+        public string $zoneName,
+        public string $amount,                  // >= 0, 2dp, decimal string
+        public bool $freeShippingApplied,
+        public ?string $freeShippingRemaining,  // for the "spend ৳X more" checkout hint
+    ) {}
+}
 
-function computeShipping(input: ShippingInput): ShippingQuote;
+public function computeShipping(ShippingInput $input): ShippingQuote;
 ```
 
 **Resolution order** — first match wins, and the last step cannot fail:
 
-1. Look up `shipping_zone_districts` where `lower(district) = lower(address.district)` **and** `metro_only = true`, if `address.isMetropolitan`.
+1. Look up `shipping_zone_districts` where the generated `district_key` (`LOWER(TRIM(district))`) equals the normalized address district **and** `metro_only = true`, if `address.isMetropolitan`.
 2. Else look up the same district with `metro_only = false`.
-3. Else the zone where `is_default` — guaranteed to exist by the partial unique index.
+3. Else the zone where `is_default` — guaranteed to exist by the `default_flag` unique index.
 
 **Step 3 is a safe fallback, but it is never silent.** Until a Division/District reference dataset exists (spec 02, assumption 2), `addresses.district` is free text, so a misspelt or unrecognised district resolves to the default zone and may undercharge the order. Falling through to step 3 therefore **logs a `shipping.zone_unmatched` warning with the unmatched district string and the resolved order id**, and the Admin shipping-zone screen surfaces a list of the distinct unmatched values seen. That turns a silent pricing leak into a visible, fixable data problem: the operator adds the missing spelling as a `shipping_zone_districts` row and the leak closes. Checkout is **never blocked** by an unmatched district — failing a customer's order over a spelling is worse than charging the default rate.
 
@@ -178,10 +183,10 @@ This is exactly §8.14c's "shipping is added after the discount is applied" and 
 
 | Method | Path | Permission | Notes |
 | --- | --- | --- | --- |
-| `GET` | `/api/shipping/quote` | public | Body-less; takes `district` + `isMetropolitan` + current cart. Rate-limited under the existing `publicCeiling` limiter (spec 04). Advisory only — never trusted at order creation. |
-| `GET` | `/api/admin/shipping/zones` | `system.configure` | Zones with their current rate. |
-| `POST` / `PATCH` | `/api/admin/shipping/zones` | `system.configure` | Create/update zone + district mappings. |
-| `POST` | `/api/admin/shipping/zones/:id/rates` | `system.configure` | Insert a new rate (supersede, never mutate). |
+| `GET` | `/api/shipping/quote` | public | Body-less; takes `district` + `isMetropolitan` + current cart. Rate-limited under the existing `public-ceiling` limiter (spec 04). Advisory only — never trusted at order creation. |
+| `GET` | `/admin/shipping/zones` | `system.configure` | Zones with their current rate. |
+| `POST` / `PATCH` | `/admin/shipping/zones[/{id}]` | `system.configure` | Create/update zone + district mappings. |
+| `POST` | `/admin/shipping/zones/{id}/rates` | `system.configure` | Insert a new rate (supersede, never mutate). |
 
 Every admin write records an `audit_logs` entry with before/after values (§5.16, §11.7) — a shipping-rate change moves money and must be attributable.
 
@@ -191,10 +196,10 @@ Every admin write records an `audit_logs` entry with before/after values (§5.16
 
 ### Contract additions (decided — resolve the frontend gaps)
 
-**One pricing function.** `priceCheckout(cart, coupon, address, now)` in `services/checkoutPricing.ts` runs `resolveCartForPricing → coupon engine → computeShipping` in the order fixed above. Both `POST /api/checkout/validate` and spec 11's `createOrder()` call it, so the preview and the placed order cannot disagree.
+**One pricing function.** `App\Services\Checkout\CheckoutPricing::priceCheckout($cart, $couponCode, $address, $now)` runs `resolveCartForPricing → coupon engine → computeShipping` in the order fixed above. Both `POST /api/checkout/validate` and spec 11's `OrderCreationService::createOrder()` call it, so the preview and the placed order cannot disagree.
 
-```ts
-// POST /api/checkout/validate — public, publicCeiling, .strict(). Advisory; createOrder() always recomputes.
+```text
+// POST /api/checkout/validate — public, public-ceiling, unknown fields rejected. Advisory; createOrder() always recomputes.
 type CheckoutValidateRequest = { couponCode?: string;
                                  delivery?: { district: string; areaUnitType: 'UPAZILA' | 'THANA' } };  // omitted for a registered customer: the profile address is used
 type CheckoutPricing = { currency: 'BDT'; subtotal: number; discountAmount: number; shippingAmount: number; totalAmount: number;
@@ -207,18 +212,18 @@ type CheckoutPricing = { currency: 'BDT'; subtotal: number; discountAmount: numb
 - `GET /api/checkout/config` returns payment methods and the merchant bKash number only; the flat shipping amount it described is removed.
 - **Zones admin contract** (all `system.configure`, audited):
 
-```ts
+```text
 type ZoneView = { id: string; code: string; name: string; isDefault: boolean; sortOrder: number;
                   districts: Array<{ district: string; metroOnly: boolean }>;
                   currentRate: { id: string; strategy: 'FLAT'|'FREE'|'FREE_OVER_THRESHOLD'; flatAmount: number;
                                  freeOverAmount: number | null; effectiveFrom: string } };
-// GET  /api/admin/shipping/zones                    → ZoneView[]
-// POST /api/admin/shipping/zones                    { code, name, sortOrder?, districts[] }        (.strict())
-// PATCH /api/admin/shipping/zones/:id               { name?, sortOrder?, districts? }              districts = the FULL replacement list
-// POST /api/admin/shipping/zones/:id/make-default   swaps is_default in one transaction (the partial unique index stays valid)
-// POST /api/admin/shipping/zones/:id/rates          { strategy, flatAmount?, freeOverAmount? }     flatAmount required unless FREE (stored as 0)
-// GET  /api/admin/shipping/zones/:id/rates          paginated rate history
-// GET  /api/admin/shipping/unmatched-districts      paginated { district, occurrences, firstSeenAt, lastSeenAt }
+// GET  /admin/shipping/zones                    → ZoneView[]
+// POST /admin/shipping/zones                    { code, name, sortOrder?, districts[] }        (unknown fields rejected)
+// PATCH /admin/shipping/zones/{id}              { name?, sortOrder?, districts? }              districts = the FULL replacement list
+// POST /admin/shipping/zones/{id}/make-default  swaps is_default in one transaction (the default_flag unique index stays valid)
+// POST /admin/shipping/zones/{id}/rates          { strategy, flatAmount?, freeOverAmount? }     flatAmount required unless FREE (stored as 0)
+// GET  /admin/shipping/zones/{id}/rates          paginated rate history
+// GET  /admin/shipping/unmatched-districts      paginated { district, occurrences, firstSeenAt, lastSeenAt }
 ```
 
 - **Unmatched districts**: a new table `shipping_unmatched_districts (district_text PK, occurrences, first_seen_at, last_seen_at)` is upserted whenever resolution falls to the default zone (alongside the existing `shipping.zone_unmatched` log). The list endpoint excludes any text that now has a mapping, so adding the mapping clears it with no dismiss action. Zones, districts and rates are never hard-deleted by an endpoint; removing a mapping is done by replacing the district list.
@@ -242,9 +247,9 @@ The bullets above stay as the behavioural summary. This section pins how shippin
 
 | Surface | Route | Who | Failure / 403 |
 | --- | --- | --- | --- |
-| Cart shipping line | `/cart` (`app/cart/CartView.tsx`) | Public | Not applicable (no shipping request is made here). |
-| Checkout shipping line and hint | `/checkout` (`components/checkout/CheckoutWizard.tsx`) | Public (guest or registered) | Quote failure: see States; checkout is never blocked by a failed quote — the backend recomputes at order creation. `429` → the shipping line shows "Could not update delivery charge. Try again." |
-| Shipping settings | `/admin/settings/shipping` (new, `app/admin/(shell)/settings/shipping/page.tsx`) | `system.configure` | Full-page "You do not have access to shipping settings." for a `403` on load; a `403` on a write shows an inline `role="alert"` and leaves the screen unchanged. A nav entry "Shipping" with `requires: 'system.configure'` is added to `lib/admin/nav.ts` (hidden for a default Manager — UX only). |
+| Cart shipping line | `/cart` (`storefront/cart.blade.php`) | Public | Not applicable (no shipping request is made here). |
+| Checkout shipping line and hint | `/checkout` (`storefront/checkout/*.blade.php` + the checkout Alpine.js component) | Public (guest or registered) | Quote failure: see States; checkout is never blocked by a failed quote — the backend recomputes at order creation. `429` → the shipping line shows "Could not update delivery charge. Try again." |
+| Shipping settings | `/admin/settings/shipping` (`admin/settings/shipping.blade.php`) | `system.configure` | Full-page "You do not have access to shipping settings." for a `403` on load; a `403` on a write shows an inline `role="alert"` and leaves the screen unchanged. A nav entry "Shipping" wrapped in `@can('system.configure')` is added to the admin layout navigation (hidden for a default Manager — UX only). |
 
 `401` on the admin page is handled by the shell's redirect to `/admin/login`.
 
@@ -252,52 +257,52 @@ The bullets above stay as the behavioural summary. This section pins how shippin
 
 | Component | File | Props | Reuses |
 | --- | --- | --- | --- |
-| `ShippingSummaryLine` | `components/checkout/ShippingSummaryLine.tsx` (new) | `quote: ShippingQuote \| null`, `phase: 'idle' \| 'loading' \| 'ready' \| 'error'` | `formatMoney` (`lib/account.ts`) |
-| `FreeShippingHint` | `components/checkout/FreeShippingHint.tsx` (new) | `remaining: number \| null` | `formatMoney` |
-| `useShippingQuote` | `lib/useShippingQuote.ts` (new hook) | `district: string`, `isMetropolitan: boolean \| null` | `apiGet` (`lib/apiClient.ts`) |
-| Checkout summary | inside `CheckoutWizard.tsx` (exists) | — | the two components above, `CouponField` |
-| Cart summary | `app/cart/CartView.tsx` (exists) | — | — |
-| `ShippingZoneList` | `components/admin/shipping/ShippingZoneList.tsx` (new) | `zones`, `onEdit`, `onAddRate` | `StatusBadge`, `Button` |
-| `ShippingZoneForm` | `components/admin/shipping/ShippingZoneForm.tsx` (new) | `zone?: ZoneView`, `onSaved()` | `FormField`, `ToggleField`, `Button` |
-| `ShippingRateForm` | `components/admin/shipping/ShippingRateForm.tsx` (new) | `zone: ZoneView`, `onSaved()` | `FormField`, `SelectField`, `Button` |
-| `RateChangeConfirm` | `components/admin/shipping/RateChangeConfirm.tsx` (new) | `current`, `next`, `onConfirm()`, `onCancel()` | `Button` |
+| `<x-checkout.shipping-line>` | `resources/views/components/checkout/shipping-line.blade.php` (Alpine.js-bound) | `quote` (from `CheckoutPricing.shipping`), `phase: idle \| loading \| ready \| error` | `formatBdt()` |
+| `<x-checkout.free-shipping-hint>` | `components/checkout/free-shipping-hint.blade.php` | `remaining` (nullable) | `formatBdt()` |
+| Checkout pricing refresh | `checkoutPricing()` in `resources/js/checkout.js` (Alpine.js) | district, `areaUnitType`, coupon code | `resources/js/api.js` |
+| Checkout summary | inside the checkout Blade view | — | the two components above, the coupon field (spec 10) |
+| Cart summary | `storefront/cart.blade.php` | — | — |
+| Zone list | `admin/settings/shipping/partials/zone-list.blade.php` | `zones` | status badge, `<x-admin.button>` |
+| Zone form | `admin/settings/shipping/partials/zone-form.blade.php` (Alpine.js for district rows) | `zone` (optional) | `<x-form.input>`, `<x-form.toggle>`, `<x-admin.button>` |
+| Rate form | `admin/settings/shipping/partials/rate-form.blade.php` | `zone` | `<x-form.input>`, `<x-form.select>`, `<x-admin.button>` |
+| Rate change confirmation | `components/admin/confirm-dialog.blade.php` (Alpine.js) | `current`, `next` | `<x-admin.button>` |
 
-`ShippingQuote`, `ZoneView` (zone columns: `id`, `code`, `name`, `isDefault`, `sortOrder`; districts as `{ district, metroOnly }`; current rate as `{ strategy, flatAmount, freeOverAmount, effectiveFrom }`) are hand-maintained mirrors in `lib/publicTypes.ts` / `lib/admin/types.ts`. `ZoneView`'s projection is assumed from the tables (gap 2).
+`ShippingQuote` and `ZoneView` are built by one PHP method each and used for both the Blade render and the JSON responses; `ZoneView` (zone columns: `id`, `code`, `name`, `isDefault`, `sortOrder`; districts as `{ district, metroOnly }`; current rate as `{ strategy, flatAmount, freeOverAmount, effectiveFrom }`); the projection is defined in Contract additions (gap 2).
 
 #### Data: endpoint → fields shown
 
 | Screen | Endpoint | Fields |
 | --- | --- | --- |
-| Checkout shipping line | `GET /api/shipping/quote?district=&isMetropolitan=` (current cart is identified by the existing cart cookie, `credentials: 'include'`) | `zoneName`, `amount`, `freeShippingApplied`, `freeShippingRemaining` (`zoneCode` is internal and **not displayed**) |
+| Checkout shipping line | `POST /api/checkout/validate` (current cart identified by the cart cookie; same origin, CSRF header) | `shipping.zoneName`, `shippingAmount`, `shipping.freeShippingApplied`, `shipping.freeShippingRemaining` |
 | Checkout payment options | `GET /api/checkout/config` | per spec 11 (payment methods, merchant bKash number, flat amount); **the shipping figure comes from the quote, not from here** (gap 1) |
 | Cart merchandise subtotal | `GET /api/cart` (spec 09) | `merchandiseSubtotal` |
 | Confirmation (spec 11) | `POST /api/orders` response | `subtotal`, `discountAmount`, `shippingAmount`, `totalAmount`, and `bkash.amountToSend` / `cod.amountDue` — the authoritative figures |
-| Admin zones | `GET /api/admin/shipping/zones` | zones with their current rate (above) |
-| Create / update zone | `POST` / `PATCH /api/admin/shipping/zones` | zone `name`, `code` (create only), district mappings `{ district, metroOnly }` |
-| New rate | `POST /api/admin/shipping/zones/:id/rates` | `strategy`, `flatAmount`, `freeOverAmount` |
+| Admin zones | `GET /admin/shipping/zones` (or the server-rendered settings page) | zones with their current rate (above) |
+| Create / update zone | `POST` / `PATCH /admin/shipping/zones[/{id}]` | zone `name`, `code` (create only), district mappings `{ district, metroOnly }` |
+| New rate | `POST /admin/shipping/zones/{id}/rates` | `strategy`, `flatAmount`, `freeOverAmount` |
 
 #### Cart page
 
-- Lines and `merchandiseSubtotal` are the server cart's (`GET /api/cart`), not a sum of locally stored prices (the current `CartView.tsx` sums `displaySnapshot.unitPrice × quantity` — see below).
+- Lines and `merchandiseSubtotal` are the server cart's (`CartPricingService`, rendered by the cart page or `GET /api/cart`), never a sum of locally stored prices.
 - The summary shows **Subtotal** and a **Shipping** row reading **"Calculated at checkout"** until an address/district is known. It never shows a placeholder amount, "৳0", "Free" or an estimate. There is no Total row on the cart other than the subtotal label "Subtotal" (the cart is pre-discount, pre-shipping).
 - The checkout button and "Continue shopping" follow the existing cart layout (sticky summary on mobile, 48px).
 
 #### Checkout page
 
-- **Which address**: for a guest, the Step 1 address fields (`AddressFields.tsx`); for a registered customer, the saved profile address. The quote needs `district` and the metropolitan discriminator only (§Resolution order); pricing is requested **only when the district and area type are known**.
-- **When it refreshes**: whenever the district or the metropolitan discriminator changes. `useShippingQuote` debounces 300 ms, cancels the previous request with `AbortController`, and ignores any response whose parameters no longer match the current ones (so a slow earlier response can never overwrite a newer one).
+- **Which address**: for a guest, the Step 1 address fields (the checkout address partial); for a registered customer, the saved profile address. The quote needs `district` and the metropolitan discriminator only (§Resolution order); pricing is requested **only when the district and area type are known**.
+- **When it refreshes**: whenever the district, the area type or the coupon changes. The Alpine.js component debounces 300 ms, cancels the previous request with `AbortController`, and ignores any response whose parameters no longer match the current ones (so a slow earlier response can never overwrite a newer one).
 - **The Subtotal / Discount / Shipping / Total breakdown** (§8.15c) is a four-line summary on Step 1, Step 2 and Step 3 (sticky at the bottom on mobile): *Subtotal* (server cart `merchandiseSubtotal`), *Discount* (the coupon validate response's `discountAmount`, shown only when a coupon is applied), *Shipping* (`ShippingSummaryLine`), *Total*. **Total is shown only from a backend-supplied figure** (gap 1); until then it reads "Calculated when you place your order" rather than a browser-computed sum. After placement, the confirmation shows `totalAmount` and the bKash/COD amounts straight from the response.
-- **`ShippingSummaryLine`**: "Delivery to {zoneName}" and the `amount` (`৳60.00`); when `freeShippingApplied` is true it shows "Free" with the zone name. While no district is known it shows "Calculated once you choose your district".
-- **`FreeShippingHint`**: rendered only when `freeShippingRemaining` is non-null; copy exactly "Add ৳X more for free delivery" with `X` formatted from the backend value. Purely informational (a `role="status"` line under the shipping row); it never changes any amount or button state, and it is not a promise — the final charge is whatever the order response says.
-- The order request body never contains a shipping, total or subtotal field (spec 11's `.strict()` schema rejects it, acceptance 7); nothing in the quote hook feeds the request.
+- **`<x-checkout.shipping-line>`**: "Delivery to {zoneName}" and the `amount` (`৳60.00`); when `freeShippingApplied` is true it shows "Free" with the zone name. While no district is known it shows "Calculated once you choose your district".
+- **`<x-checkout.free-shipping-hint>`**: rendered only when `freeShippingRemaining` is non-null; copy exactly "Add ৳X more for free delivery" with `X` formatted from the backend value. Purely informational (a `role="status"` line under the shipping row); it never changes any amount or button state, and it is not a promise — the final charge is whatever the order response says.
+- The order request body never contains a shipping, total or subtotal field (spec 11's Form Request rejects it as unknown, acceptance 7); nothing in the pricing refresh feeds the request.
 
 #### Admin → Settings → Shipping
 
 Layout: a header "Shipping" with an **Add zone** button; a list of zones (one card each, in `sortOrder`): name, a "Default (fallback)" badge on the `isDefault` zone, the assigned districts as `District` or `District (metro only)` chips, and the current rate in words ("Flat ৳60.00", "Free", "Free over ৳2,000.00, otherwise ৳100.00") with "effective {date}". Each card has **Edit zone** and **Change rate**.
 
 - **Zone form**: Name (required), Code (create only, read-only after; uppercase letters/underscores, UX hint only), districts as rows of `{ District text, Metro only toggle }` with an **Add district** row action. The default zone shows no district rows (it has none by design) and a note "Used when no district matches." There is **no delete** control for zones, districts or rates (rates are superseded, never deleted; no delete endpoint exists).
-- **Rate form**: Strategy (`Flat` / `Free` / `Free over threshold`); **Charge** (flat amount) shown for `Flat` and `Free over threshold`; **Free over (threshold)** shown only for `Free over threshold`; `Free` hides both. UX validation: numbers ≥ 0, at most 2 decimal places, threshold required for `Free over threshold` and absent otherwise (mirroring the all-or-nothing check). Backend errors map to fields with `ApiClientError.fieldError`.
-- **Confirmation**: saving a rate opens `RateChangeConfirm` (in-page `role="dialog"`, focus trapped, Escape closes) showing current → new and the sentence **"This changes what customers are charged from now on. Existing orders are not affected."** The confirm button is "Apply new rate"; submit is disabled until the dialog's confirm is pressed. The same confirmation guards zone/district edits that move a district to a different zone.
+- **Rate form**: Strategy (`Flat` / `Free` / `Free over threshold`); **Charge** (flat amount) shown for `Flat` and `Free over threshold`; **Free over (threshold)** shown only for `Free over threshold`; `Free` hides both. UX validation: numbers ≥ 0, at most 2 decimal places, threshold required for `Free over threshold` and absent otherwise (mirroring the all-or-nothing check). Server errors map to fields with `$errors` / the JSON `details` (`ApiClientError.fieldError`.
+- **Confirmation**: saving a rate opens the confirmation dialog (in-page `role="dialog"`, focus trapped, Escape closes) showing current → new and the sentence **"This changes what customers are charged from now on. Existing orders are not affected."** The confirm button is "Apply new rate"; submit is disabled until the dialog's confirm is pressed. The same confirmation guards zone/district edits that move a district to a different zone.
 - **Unmatched districts**: the screen is required to list districts that fell through to the default zone (§Resolution order), but no endpoint provides them (gap 3) — the section is built behind the data and is omitted until one exists.
 
 #### States
@@ -332,12 +337,9 @@ None added by this slice. The existing `InitiateCheckout` and `AddPaymentInfo` e
 - Offer delete for zones, districts or rates, or let a Manager without `system.configure` reach the page (nav hiding is only convenience).
 - Treat a failed or slow quote as a reason to block checkout.
 
-#### Existing code to reconcile
+#### Conversion note
 
-- `app/cart/CartView.tsx` sums `displaySnapshot.unitPrice × quantity` from the local cart and shows only Subtotal/Total; the cart is meant to read `GET /api/cart` (spec 09) and show the "Calculated at checkout" shipping row.
-- `components/checkout/CheckoutWizard.tsx` has no shipping line, computes `displayTotal = subtotal − discount` itself, and its `OrderResponse` already has `shippingAmount` (shown only after placement). It posts to `/api/customer/orders`; spec 11's endpoint is `POST /api/orders`.
-- `components/checkout/AddressFields.tsx` defaults `areaUnitType` to `THANA` and `wardUnitType` to `WARD`; how those map to `isMetropolitan` is not defined (gap 4), so the default must not silently imply "metropolitan".
-- `lib/admin/nav.ts` has no Settings entries.
+The original Next.js cart summed `displaySnapshot.unitPrice × quantity` from a local cart, the checkout wizard computed `displayTotal = subtotal − discount` itself and had no shipping line, and the address fields defaulted `areaUnitType` to `THANA`. The Laravel pages must not repeat these: the cart reads the server cart, the checkout shows only `CheckoutPricing` figures, and the area type has no silent default (the customer chooses it).
 
 #### Backend gaps (all resolved — see Contract additions and Gap resolutions)
 
@@ -357,20 +359,20 @@ None added by this slice. The existing `InitiateCheckout` and `AddPaymentInfo` e
 
 | Gap | Decision |
 | --- | --- |
-| 1 | `CheckoutPricing` returned by `POST /api/checkout/validate`. `useShippingQuote` is replaced by `useCheckoutPricing`, which calls it (debounced 300 ms, abortable) on district/area-type/coupon changes. The Subtotal / Discount / Shipping / Total rows render the four backend figures; "Calculated when you place your order" is no longer used. The Pixel `value` (spec 18) is `totalAmount`. |
-| 2 | Zone/rate shapes and the make-default, history and replace-districts routes defined above; `ShippingZoneForm` sends the full district list on PATCH. |
+| 1 | `CheckoutPricing` returned by `POST /api/checkout/validate`. The checkout Alpine.js component calls it (debounced 300 ms, abortable) on district/area-type/coupon changes. The Subtotal / Discount / Shipping / Total rows render the four server figures. The Pixel `value` (spec 18) is `totalAmount`. |
+| 2 | Zone/rate shapes and the make-default, history and replace-districts routes defined above; the zone form sends the full district list on PATCH. |
 | 3 | The "Unmatched districts" panel is built, reading `GET …/unmatched-districts`, each row offering "Add to a zone". |
-| 4 | The frontend sends `areaUnitType` (`THANA`/`UPAZILA`) as already held by `AddressFields`; it never sends or computes `isMetropolitan`. |
+| 4 | The frontend sends `areaUnitType` (`THANA`/`UPAZILA`) as chosen in the address form; it never sends or computes `isMetropolitan`. |
 | 5 | `checkout/validate` is coupon-aware, so `shippingAmount`, `freeShippingApplied` and `freeShippingRemaining` match the placed order. |
 | 6 | "Make default" is available on non-default zones (confirm dialog); district removal is done by editing the list. |
 
 **Conflicts decided.** (a) The cart keeps "Calculated at checkout" and issues no pricing request. (b) The shipping figure comes from `CheckoutPricing`, not from `GET /api/checkout/config`.
 
-Dependency note for spec 11: its `POST /api/checkout/validate` response is now `CheckoutPricing`, and its `createOrder()` calls `priceCheckout()`.
+Dependency note for spec 11: its `POST /api/checkout/validate` response is `CheckoutPricing`, and its `OrderCreationService::createOrder()` calls `CheckoutPricing::priceCheckout()`.
 
 ## Security requirements
 
-- **The client never supplies a shipping amount.** The checkout request schema stays `.strict()` (spec 11) and rejects any `shipping`/`shipping_amount`/`total` field outright. The quote endpoint is advisory; `createOrder()` recomputes from the persisted address and ignores anything the client sent (§11.4, §8.16).
+- **The client never supplies a shipping amount.** The checkout Form Request rejects unknown fields (spec 11) and rejects any `shipping`/`shipping_amount`/`total` field outright. The quote endpoint is advisory; `createOrder()` recomputes from the persisted address and ignores anything the client sent (§11.4, §8.16).
 - Rate and zone mutation is `system.configure`-gated and audited; a Manager without that grant cannot alter what customers are charged.
 - The quote endpoint reveals only zone names and amounts — no customer or order data — and is rate-limited so it cannot be used to enumerate configuration at scale.
 
@@ -408,7 +410,7 @@ Dependency note for spec 11: its `POST /api/checkout/validate` response is now `
 3. The §8.14c ordering: discount applied before shipping; shipping absent from `eligible_subtotal`.
 4. §8.10 interaction: shipping cannot make a coupon qualify.
 5. Snapshot immutability: place order → change rate → re-read order → amount unchanged.
-6. `.strict()` rejection of a client-supplied shipping/total field.
+6. Form Request rejection of a client-supplied shipping/total field (unknown-field rule).
 7. Determinism: two calls in one transaction agree.
 8. Concurrency: a rate insert during an in-flight checkout does not produce an order violating the total CHECK.
 9. RBAC: `system.configure` required for every admin write.

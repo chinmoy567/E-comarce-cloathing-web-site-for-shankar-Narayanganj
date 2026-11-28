@@ -31,7 +31,7 @@ After this slice customers can see where their order is, through the three disti
 ## Depends on
 
 - **01** — API conventions, errors, validation.
-- **04** — `guestOrderLookup`, `trackOrder`, `publicCeiling` limiters; `safeFetch`.
+- **04** — `guest-order-lookup`, `track-order`, `public-ceiling` limiters; `SafeHttp`.
 - **08** — customer sessions for the account order history.
 - **11** — `orders`, `order_items`, `payments`.
 - **12** — `applyCourierStatusUpdate()`, `transitionShipmentStatus()`, `shipment_sync_events`, `status_sequence`.
@@ -41,12 +41,12 @@ After this slice customers can see where their order is, through the three disti
 
 **In scope**
 
-- Courier status ingestion: a webhook endpoint per provider (signature-verified) and a polling job, both funnelling into spec 12's idempotent applier.
-- `POST /api/track-order` — the public, courier-identifier lookup.
-- `POST /api/orders/lookup` — the guest Order Number + phone lookup.
-- `GET /api/customer/orders` and `GET /api/customer/orders/:orderNumber` — account order history.
+- Courier status ingestion: a webhook route per provider (signature/token-verified) and a scheduled polling command, both funnelling into spec 12's idempotent applier.
+- `POST /track-order` — the public, courier-identifier lookup (server-rendered form post; JSON variant optional).
+- `POST /orders/lookup` — the guest Order Number + phone lookup (server-rendered form post; JSON variant optional).
+- `GET /account/orders` and `GET /account/orders/{orderNumber}` — account order history.
 - Two distinct customer-safe projections (tracking vs. order lookup).
-- Storefront pages: `/track-order`, `/orders/lookup`, `/account/orders`, `/account/orders/[orderNumber]`.
+- Storefront Blade pages: `/track-order`, `/orders/lookup`, `/account/orders`, `/account/orders/{orderNumber}`.
 - Navigation placement of the Track Order entry point.
 
 **Out of scope / deferred**
@@ -58,7 +58,7 @@ After this slice customers can see where their order is, through the three disti
 
 ## Database changes
 
-Migration file: `backend/migrations/0015_tracking_lookup.sql`
+Migration file: `database/migrations/2026_12_01_001300_create_tracking_tables.php`
 
 No new business tables; `shipment_sync_events` and `status_sequence` already exist from spec 12.
 
@@ -72,24 +72,25 @@ No new business tables; `shipment_sync_events` and `status_sequence` already exi
 
 Two mechanisms, one destination. Both normalize through the spec 14 adapter and then call spec 12's `applyCourierStatusUpdate()`, which owns duplicate detection, staleness detection, transition validation, and the cascades. Neither ingestion path writes a status column itself.
 
-**Webhooks** — `POST /api/webhooks/courier/:courierCode`, public but not anonymous in effect:
+**Webhooks** — `POST /api/webhooks/courier/{courierCode}` (`Webhooks\CourierWebhookController`, in `routes/api.php`, outside the CSRF-protected `web` group), public but not anonymous in effect:
 
-1. `rateLimit('publicCeiling')` (§11.8 requires webhook endpoints to be rate-limited so they cannot become a DoS vector).
-2. **Verify the provider's signature before acting on the payload** (§11.8). The shared secret comes from env. An invalid signature returns `401` and records `signature_valid: false`; **no payload is processed**.
+1. `throttle:public-ceiling` (§11.8 requires webhook endpoints to be rate-limited so they cannot become a DoS vector).
+2. **Verify the provider's signature before acting on the payload** (§11.8). The shared secret comes from `.env` via `config('services.<courier>.webhook_*')`, compared with `hash_equals()`. An invalid signature returns `401` and records `signature_valid: false`; **no payload is processed**.
 3. Normalize through the courier's adapter — raw provider fields never travel further (§4.9).
 4. Resolve the shipment by `courier_order_id`.
 5. Call `applyCourierStatusUpdate()` with the provider's event id where supplied.
 6. Return `200` for accepted, duplicate, and stale alike — a provider must not be encouraged to retry-storm because the platform correctly ignored a repeat. The distinction is recorded in `shipment_sync_events.skip_reason`, not in the HTTP status.
 
-**Polling** — a scheduled task (run by the deployment's scheduler, not an in-process timer — §11.4 forbids heavy work in the request path) that selects shipments in `CREATED`/`SHIPPED`/`IN_TRANSIT`/`OUT_FOR_DELIVERY`/`DELIVERY_FAILED` whose courier has `supports_tracking`, calls `trackShipment`, and funnels the normalized result into the same applier. §4.6 says updates arrive "via webhook or polling, depending on what the selected courier API supports," so both exist and neither is privileged.
+**Polling** — the Artisan command `courier:poll`, run by Laravel's scheduler from the single cPanel cron entry (`Schedule::command('courier:poll')->everyFifteenMinutes()->withoutOverlapping()` in `routes/console.php`), never an in-process timer (§11.4 forbids heavy work in the request path). It selects shipments in `CREATED`/`SHIPPED`/`IN_TRANSIT`/`OUT_FOR_DELIVERY`/`DELIVERY_FAILED` whose courier has `supports_tracking`, in batches of `COURIER_POLL_BATCH_SIZE` so one run finishes well inside one cron cycle and PHP's time limit, calls `trackShipment`, and funnels the normalized result into the same applier. §4.6 says updates arrive "via webhook or polling, depending on what the selected courier API supports," so both exist and neither is privileged.
 
 Because both paths converge on one idempotent applier, a webhook and a poll reporting the same transition apply it once. That is precisely §4.6's requirement, and it is why no ingestion path is allowed its own status-write shortcut.
 
-### `POST /api/track-order` (§4.14, §4.16)
+### `POST /track-order` (§4.14, §4.16)
 
-Public, no authentication, `rateLimit('trackOrder')` — a **separate limiter instance** from the guest lookup, per §4.16's "independently rate-limited from the guest order-lookup endpoint."
+Public, no authentication, `throttle:track-order` — a **separate limiter** from the guest lookup, per §4.16's "independently rate-limited from the guest order-lookup endpoint."
 
-```ts
+```text
+(field: type notation for the array passed to the result view / returned as JSON)
 type TrackOrderRequest = { trackingId: string };
 
 type TrackOrderResponse =
@@ -119,11 +120,12 @@ Behaviour:
 
 **Caching.** A courier refresh is attempted at most once per `TRACK_REFRESH_TTL_SECONDS` (default 300) per shipment; otherwise the stored status and last-known events are returned. This keeps the public endpoint from becoming a free proxy for hammering a provider's API — the same reasoning §7.6 applies to the risk-check provider.
 
-### `POST /api/orders/lookup` (§2.9.5–2.9.7)
+### `POST /orders/lookup` (§2.9.5–2.9.7)
 
-Public, no authentication, `rateLimit('guestOrderLookup')` — its own limiter, keyed per order number and per source IP with a temporary lockout (§2.9.7).
+Public, no authentication, `throttle:guest-order-lookup` — its own limiter, keyed per order number and per source IP with a temporary lockout (§2.9.7).
 
-```ts
+```text
+(field: type notation for the array passed to the result view / returned as JSON)
 type GuestOrderLookupRequest = { orderNumber: string; phoneNumber: string };  // both required
 
 type GuestOrderLookupResponse =
@@ -146,7 +148,7 @@ type GuestOrderLookupResponse =
 
 Behaviour:
 
-1. Validate both fields; normalize the phone with `normalizeBdPhone` so formatting variants match.
+1. Validate both fields (Form Request); normalize the phone with `Phone::normalize` so formatting variants match.
 2. Match the **pair** in one query. §2.9.5: "Neither value alone is sufficient."
 3. Any failure — unknown order number, wrong phone, or both — returns the identical generic `"We could not find an order matching those details."` (§2.9.7: "the same generic 'order not found' style response… so the endpoint cannot be used to enumerate valid order numbers"). The comparison is constant-time-ish in the sense that the same single indexed query runs in all cases; there is no early return on order-number-found.
 4. Found → return the §2.9.6 field set.
@@ -155,9 +157,9 @@ Behaviour:
 
 **Not merged with Track Order** (§4.14.1): separate route, separate limiter, separate request shape, separate response shape, separate page. The two features answer different questions from different identifiers and are deliberately kept apart.
 
-### `GET /api/customer/orders` and `/:orderNumber` (§2.6, §4.14.5)
+### `GET /account/orders` and `/account/orders/{orderNumber}` (§2.6, §4.14.5)
 
-`requireAuth('customer')`, paginated. Scoped by `req.actor.customerId` — **never** by a client-supplied id, and never by `account_type`, which is what makes §2.9.8's claimed guest orders appear automatically once the customer record is shared.
+`auth:customer`, paginated. Scoped by `$request->user('customer')->customer_id` — **never** by a client-supplied id, and never by `account_type`, which is what makes §2.9.8's claimed guest orders appear automatically once the customer record is shared.
 
 The detail response matches the guest lookup's field set plus the full delivery address (the customer's own), and includes a `trackOrder` block: `{ available: boolean; trackingId: string | null }`. §4.14.5 allows the action to either link to the public page pre-filled or render inline; this slice pre-fills the public page, keeping one tracking renderer. Before a shipment exists the block reports `available: false` and the UI shows "Shipment: Not yet created / Tracking: Not available yet" (§4.14.5's own wording).
 
@@ -178,22 +180,22 @@ Lookups return `200` with `found: false` rather than `404` so that response-code
 
 ### Contract additions (decided — resolve the frontend gaps)
 
-```ts
-// POST /api/track-order — found:false gains a closed discriminator. The GENERIC body stays byte-identical for every
+```text
+// POST /track-order — found:false gains a closed discriminator. The GENERIC body stays byte-identical for every
 // non-enumerating case; NOT_AVAILABLE_YET is returned only in the single case §4.14.4 already allows.
-type TrackOrderNotFound =
+TrackOrderNotFound =
   | { found: false; reason: 'GENERIC'; message: string }
   | { found: false; reason: 'NOT_AVAILABLE_YET'; message: string };
-// shipmentStatus on every payload is the ShipmentStatus ENUM, never a pre-formatted label; the frontend maps §3.8 labels.
+// shipmentStatus on every payload is the ShipmentStatus ENUM, never a pre-formatted label; the views map §3.8 labels.
 
-// GET /api/customer/orders — row projection (no internal ids)
+// GET /account/orders — row projection (no internal ids)
 type CustomerOrderListItem = {
   orderNumber: string; placedAt: string; paymentMethod: 'BKASH' | 'COD';
   orderStatus: OrderStatus; paymentStatus: PaymentStatus; shipmentStatus: ShipmentStatus;
   totalAmount: number; itemCount: number;
 };
 
-// GET /api/customer/orders/:orderNumber — and POST /api/orders/lookup — gain:
+// GET /account/orders/{orderNumber} — and POST /orders/lookup — gain:
 type CustomerStatusEvent = { kind: 'ORDER' | 'PAYMENT' | 'SHIPMENT'; status: string; occurredAt: string };
 //   statusHistory: CustomerStatusEvent[]        // from order_status_history: status + time ONLY — no actor, reason, note, or id
 //   purchaseEventId: string | null              // 'purchase:<orderNumber>' once the order has reached CONFIRMED, else null (spec 18)
@@ -210,7 +212,7 @@ type PaymentSubmissionRequest = { idempotencyKey: string; transactionId?: string
 
 - Reached from header navigation, the mobile menu, and the footer, labelled exactly **"Track Order"** (§4.14, §4.14.8) — not "Track Package" or "Track Shipment."
 - The form is one input and one button, with the §4.14.3 helper text: "You can find your Order ID or Tracking ID in the SMS sent by the courier, or on your order confirmation once the shipment has been created."
-- Result view: tracking ID, courier name, shipment status, a horizontal progress trail (Order Confirmed → Shipment Created → Picked Up → In Transit → Out for Delivery → Delivered) built from the normalized events, estimated delivery when the courier provides one, delivery **area** summary, and the courier's tracking link when one exists.
+- Result view: tracking ID, courier name, shipment status, a progress trail built from the normalized events, estimated delivery when the courier provides one, delivery **area** summary, and the courier's tracking link when one exists.
 - Not-found view: the generic message. Not-yet-shipped view: §4.14.4's honest message, plus a link to the guest order lookup so the customer has somewhere useful to go ("The guest may instead use the Order Number + Phone Number lookup to see current order/payment status in the meantime").
 - No order-status value is shown here (§4.14.6).
 
@@ -218,59 +220,61 @@ type PaymentSubmissionRequest = { idempotencyKey: string; transactionId?: string
 
 Two fields — Order Number and Phone Number, both required — and a result view showing order status, payment status, the items and amounts, the delivery address summary, and shipment information with a tracking link when one exists. A "Submit payment information" action appears when `paymentResubmissionAllowed` is true, routing to spec 11's resubmission form. The page explains it is distinct from Track Order and links to it.
 
-### `/account/orders` and `/account/orders/[orderNumber]` (§2.6, §4.14.5)
+### `/account/orders` and `/account/orders/{orderNumber}` (§2.6, §4.14.5)
 
 Paginated list with order number, date, status badges, and total; detail matching the `design` skill's Order Tracking page — a vertical timeline with checkmarks, current status, tracking info when available, and a `Track Order` button that opens the public page pre-filled. Before a shipment exists: "Shipment: Not yet created / Tracking: Not available yet."
 
 ### Status display
 
-Enum values from §5.21 are rendered through one shared label map producing the Title Case display labels defined in §3.7/§3.8 (see that section). Order, payment, and shipment statuses are shown as **three separate badges**, never merged (`frontend` §2, §5.21.11).
+Enum values from §5.21 are rendered through one shared label map (`App\Support\StatusLabels`, also exposed to Blade as `status_label()`) producing the Title Case display labels defined in §3.7/§3.8 (see that section). Order, payment, and shipment statuses are shown as **three separate badges**, never merged (`frontend` §2, §5.21.11).
 
-All pages: mobile-first at 375px, 44px inputs and buttons, explicit loading/error/success/empty states, and no leakage of backend error detail (`frontend` §10).
+All pages: mobile-first at 375px, 44px inputs and buttons, explicit empty/error/success states, and no leakage of server error detail (`frontend` §10).
 
 ### Frontend build detail
 
-The bullets above stay as the behavioural summary. This section pins how they are built, using only the endpoints and response fields defined in **Backend work** above. Needs the backend does not cover are listed under **Backend gaps**.
+The bullets above stay as the behavioural summary. This section pins how they are built in Blade, using only the routes and response fields defined in **Backend work** above.
 
-#### Pages and access
+#### Routes, pages and access
 
-| Route | Who | Failure handling |
-| --- | --- | --- |
-| `/track-order` (new, `app/track-order/page.tsx`) | **Public.** No session check, no login redirect (§4.14, §5.19). | `429` → the shared rate-limit message from `ApiClientError` plus "Try again in N seconds" from `retryAfter`; submit disabled until it elapses. `400 VALIDATION_ERROR` → "Enter a valid Order ID / Tracking ID." Network error → `ApiClientError`'s connection message. Every `found: false` shows the backend `message` verbatim. There is no 403 on this route. |
-| `/orders/lookup` (exists, `app/orders/lookup/page.tsx`) | **Public.** | `429` → rate-limit message with `retryAfter`. **Every other failure, including `400` and `5xx`, renders the single generic "We could not find an order matching those details."** (the existing form already collapses errors this way — keep it). Connection failure is the one other distinguishable message, because the customer must act on it. |
-| `/account/orders` (exists) | Customer session (`requireCustomerSession`, `lib/requireCustomerSession.ts`) | `401` → redirect to `/auth/login` (the pattern already in `OrderDetailView.tsx`). |
-| `/account/orders/[orderNumber]` (exists as `[id]`) | Customer session | `401` → login; `404 NOT_FOUND` → "We could not find that order." (identical for "not yours" and "does not exist"). |
+The two public lookups are **server-rendered form posts**: `GET` shows the empty form; `POST` validates, performs the lookup and **renders the result page directly** (no redirect, so the identifiers never go into a URL or a flashed session value). Responses carry `Cache-Control: no-store`. Both forms work without JavaScript; Alpine.js only adds the submit-in-flight guard.
 
-All four pages export `robots: 'noindex, nofollow'` via the Metadata API (the lookup and account pages already do; add it to `/track-order`) and are absent from `app/sitemap.ts`. Titles use `pageTitle('Track Order')` etc. from `lib/site.ts`. These are the only pages in the slice; the webhook and polling ingestion have no UI.
-
-**Navigation (§4.14.8).** The entry is labelled exactly **"Track Order"** and points to `/track-order` in: `SiteHeader.tsx` (desktop nav **and** the mobile menu/drawer — the current header hides the link below `sm`, which violates §4.14.8; spec 07's hamburger drawer must carry it), `SiteFooter.tsx`. Both currently point at `/orders/lookup`; they must be repointed. `/orders/lookup` is reached from a link on `/track-order`, from the checkout confirmation, and from the account area — it has no nav label named "Track".
-
-#### Components
-
-| Component | File | Props | Reuses |
+| Route | View | Who | Failure handling |
 | --- | --- | --- | --- |
-| `TrackOrderForm` | `components/orders/TrackOrderForm.tsx` (new) | none | `apiPost` (`lib/apiClient.ts`) |
-| `TrackingResult` | `components/orders/TrackingResult.tsx` (new) | `result: Extract<TrackOrderResponse, { found: true }>` | `StatusBadge`/`toneFor`, `shipmentStatusLabel`, `formatDate` |
-| `ShipmentProgressTrail` | `components/orders/ShipmentProgressTrail.tsx` (new) | `events`, `currentStatus` | `shipmentStatusLabel`, `formatDate` |
-| `TrackingNotFound` | `components/orders/TrackingNotFound.tsx` (new) | `message: string` | — |
-| `GuestOrderLookupForm` | `components/orders/GuestOrderLookupForm.tsx` (exists; rebuild) | none | `apiPost` |
-| `GuestOrderResult` | `components/orders/GuestOrderResult.tsx` (new) | `result: Extract<GuestOrderLookupResponse, { found: true }>`, `lookup: { orderNumber; phoneNumber }` | the shared pieces below |
-| `CustomerOrderStatusBadges` | `components/orders/CustomerOrderStatusBadges.tsx` (extracted from `OrderDetailView.tsx`; deliberately not the admin `components/admin/orders/OrderStatusBadges.tsx`, which is back-office styling) | `orderStatus`, `paymentStatus`, `shipmentStatus` | `StatusBadge`, `toneFor`, `orderStatusLabel`, `paymentStatusLabel`, `shipmentStatusLabel` (`lib/account.ts`) |
-| `OrderItemsAndAmounts` | `components/orders/OrderItemsAndAmounts.tsx` (extracted) | `items`, `amounts`, `appliedCouponCode` | `formatMoney` |
-| `OrderHistoryList` | `components/account/OrderHistoryList.tsx` (exists) | none | `apiList` |
-| `OrderDetailView` | `components/account/OrderDetailView.tsx` (exists) | `orderNumber: string` (rename from `orderId`) | the two extracted components |
-| `TrackOrderAction` | `components/account/TrackOrderAction.tsx` (new) | `trackOrder: { available: boolean; trackingId: string \| null }` | — |
+| `GET`/`POST /track-order` (`throttle:track-order` on `POST`) | `storefront/track-order.blade.php` | **Public.** No session check, no login redirect (§4.14, §5.19). | `429` → the shared rate-limit message plus "Try again in N seconds" from `Retry-After`; submit disabled until it elapses. Validation failure → "Enter a valid Order ID / Tracking ID." Every `found: false` shows the server `message` verbatim. There is no 403 on this route. |
+| `GET`/`POST /orders/lookup` (`throttle:guest-order-lookup` on `POST`) | `storefront/order-lookup.blade.php` | **Public.** | `429` → rate-limit message with the retry time. **Every other failure, including validation and `5xx`, renders the single generic "We could not find an order matching those details."** |
+| `GET /account/orders` | `account/orders/index.blade.php` | `auth:customer` | Not signed in → redirect to `/auth/login`. |
+| `GET /account/orders/{orderNumber}` | `account/orders/show.blade.php` | `auth:customer` | Not signed in → login; not found → "We could not find that order." (identical for "not yours" and "does not exist"). |
 
-The three status badges and the item/amount block are shared between the guest result and the account detail so the two views cannot diverge (§4.7: all views read the same record). The single label map is the one already in `lib/account.ts`; do not create a second.
+Optional JSON variants of these routes (`POST /api/track-order`, `POST /api/orders/lookup`) are kept only if a client needs them; they share the same services, limiters and responses, so the two surfaces cannot diverge.
 
-#### Data: endpoint → fields shown
+All four pages send `<meta name="robots" content="noindex, nofollow">` through `<x-seo>` and are absent from `/sitemap.xml`. Titles use `page_title('Track Order')` etc. from `config/site.php`. These are the only pages in the slice; the webhook and polling ingestion have no UI.
 
-| Component | Endpoint | Fields rendered |
+**Navigation (§4.14.8).** The entry is labelled exactly **"Track Order"** and points to `route('storefront.track-order')` in the storefront header (desktop nav **and** the mobile menu/drawer, visible at every width) and the footer. `/orders/lookup` is reached from a link on `/track-order`, from the checkout confirmation, and from the account area — it has no nav label named "Track".
+
+#### Blade components
+
+| Component | File | Inputs |
 | --- | --- | --- |
-| `TrackOrderForm` | `POST /api/track-order` `{ trackingId }` | on `found: true`: `trackingId` (monospace), `courierName`, `shipmentStatus` (enum → `shipmentStatusLabel`; the API's "display label per §3.8" is rendered through the label map, not trusted as pre-formatted), `events[].status/occurredAt/description`, `estimatedDeliveryAt`, `deliveryAreaSummary` (shown as "Delivering to {area}"), `courierTrackingUrl`. On `found: false`: `message` verbatim. |
-| `GuestOrderLookupForm` | `POST /api/orders/lookup` `{ orderNumber, phoneNumber }` | `orderNumber`, `placedAt`, `orderStatus`, `paymentStatus`, `shipment.shipmentStatus` (three separate badges), `paymentMethod`, `amounts.subtotal/discountAmount/shippingAmount/totalAmount`, `appliedCouponCode`, `items[].productName/variantLabel/quantity/unitPrice/lineTotal`, `deliveryAddressSummary` (a **string**), `shipment.courierName/trackingId/trackingUrl` or "Shipment: Not yet created", `paymentResubmissionAllowed` |
-| `OrderHistoryList` | `GET /api/customer/orders?page&pageSize` | the list rows carry order number, date, status badges and total (§2.6); exact projection is not specified — gap 2. Pagination block `{page,pageSize,total,totalPages}` from `apiList`. |
-| `OrderDetailView` | `GET /api/customer/orders/:orderNumber` | the guest field set plus the full `deliveryAddress`, and `trackOrder.available` / `trackOrder.trackingId` |
+| Track Order form | `storefront/partials/track-order-form.blade.php` | old input / pre-fill value |
+| `<x-orders.tracking-result>` | `components/orders/tracking-result.blade.php` | the `found: true` Track Order payload |
+| `<x-orders.progress-trail>` | `components/orders/progress-trail.blade.php` | `events`, `currentStatus` |
+| `<x-orders.tracking-not-found>` | `components/orders/tracking-not-found.blade.php` | `message`, `reason` |
+| Guest lookup form | `storefront/partials/order-lookup-form.blade.php` | old input |
+| `<x-orders.guest-result>` | `components/orders/guest-result.blade.php` | the `found: true` lookup payload |
+| `<x-orders.status-badges>` | `components/orders/status-badges.blade.php` (customer styling, deliberately not the admin badges) | `orderStatus`, `paymentStatus`, `shipmentStatus` |
+| `<x-orders.items-and-amounts>` | `components/orders/items-and-amounts.blade.php` | `items`, `amounts`, `appliedCouponCode` |
+| `<x-account.track-order-action>` | `components/account/track-order-action.blade.php` | `trackOrder: { available, trackingId }` |
+
+The three status badges and the item/amount block are shared between the guest result and the account detail so the two views cannot diverge (§4.7: all views read the same record). There is one label map; do not create a second.
+
+#### Data: route → fields shown
+
+| View | Route | Fields rendered |
+| --- | --- | --- |
+| Track Order result | `POST /track-order` (`tracking_id`) | on `found: true`: `trackingId` (monospace), `courierName`, `shipmentStatus` (enum → label map), `events[].status/occurredAt/description`, `estimatedDeliveryAt`, `deliveryAreaSummary` (shown as "Delivering to {area}"), `courierTrackingUrl`. On `found: false`: `message` verbatim. |
+| Guest lookup result | `POST /orders/lookup` (`order_number`, `phone_number`) | `orderNumber`, `placedAt`, `orderStatus`, `paymentStatus`, `shipment.shipmentStatus` (three separate badges), `paymentMethod`, `amounts.subtotal/discountAmount/shippingAmount/totalAmount`, `appliedCouponCode`, `items[].productName/variantLabel/quantity/unitPrice/lineTotal`, `deliveryAddressSummary` (a **string**), `shipment.courierName/trackingId/trackingUrl` or "Shipment: Not yet created", `paymentResubmissionAllowed` |
+| Account order list | `GET /account/orders?page=&page_size=` | `CustomerOrderListItem` rows (order number, date, three status badges, total, item count), paginated with `->links()` |
+| Account order detail | `GET /account/orders/{orderNumber}` | the guest field set plus the full `deliveryAddress`, `statusHistory`, and `trackOrder.available` / `trackOrder.trackingId` |
 
 `courierTrackingUrl`/`trackingUrl` render as a link only when non-null and `https://`, with `target="_blank" rel="noopener noreferrer"`.
 
@@ -281,38 +285,37 @@ The three status badges and the item/amount block are shared between the guest r
 | State | Behaviour |
 | --- | --- |
 | Idle | Form with the §4.14.3 helper text. No result area. |
-| Loading | Button shows "Checking…" (the `Button` loading text), input read-only, result region `aria-busy`. |
-| Success (`found: true`) | `TrackingResult`: header with tracking ID + courier, one shipment-status badge, the progress trail, estimated delivery when non-null, delivery area when non-null, the courier link when non-null. A second lookup replaces the result. |
-| Not found (`found: false`) | `TrackingNotFound`: the backend message in a `role="status"` region, plus a secondary link "Look up your order with your Order Number and phone number" → `/orders/lookup`. The link is shown **only** when `reason === 'NOT_AVAILABLE_YET'`; the message text itself is never altered or interpreted. |
-| Validation | Format check before any request: trimmed, 4–64 characters, `[A-Za-z0-9_-]`. A failing value shows the inline error and sends nothing. |
-| Rate-limited / error | As in the access table; the previous result is cleared so an old tracking result is never shown next to a new error. |
-| Disabled | Submit disabled while loading, while rate-limited, and while the field is empty. |
-| Double-click | An `inFlight` ref makes a second submit a no-op; an `AbortController` cancels the in-flight request if the value changes and is resubmitted. The same value submitted twice produces one request. |
+| Submitting | Alpine.js sets the button to "Checking…" and disables it; the form still posts normally. |
+| Success (`found: true`) | `<x-orders.tracking-result>`: header with tracking ID + courier, one shipment-status badge, the progress trail, estimated delivery when non-null, delivery area when non-null, the courier link when non-null. A second lookup replaces the result. |
+| Not found (`found: false`) | `<x-orders.tracking-not-found>`: the server message in a `role="status"` region, plus a secondary link "Look up your order with your Order Number and phone number" → `/orders/lookup`. The link is shown **only** when `reason === 'NOT_AVAILABLE_YET'`; the message text itself is never altered or interpreted. |
+| Validation | The Form Request trims and checks 4–64 characters, `[A-Za-z0-9_-]`; the same `pattern`/`maxlength` attributes on the input give instant feedback in the browser. A failing value sends no courier or database lookup. |
+| Rate-limited / error | As in the access table; no previous result is shown next to a new error, because each response renders fresh. |
+| Double-click | Alpine.js ignores a second submit while the first is in flight. A duplicate that slips through is just a second identical lookup, counted by the limiter. |
 
-**`/orders/lookup`** — same shape: Idle → Loading → Success (`GuestOrderResult`) / Generic failure / Rate-limited. The result is held in component state only and is cleared when either field is edited. A second `Find My Order` while loading is ignored. `paymentResubmissionAllowed: true` shows a **Submit payment information** button (48px) that opens spec 11's resubmission form with `lookup.orderNumber` and `lookup.phoneNumber` passed **in memory** — not in the URL, `localStorage`, or `sessionStorage`.
+**`/orders/lookup`** — same shape: Idle → Submitting → Success (`<x-orders.guest-result>`) / Generic failure / Rate-limited. The result exists only in that response. `paymentResubmissionAllowed: true` shows a **Submit payment information** button (48px) that opens spec 11's resubmission form for that order. The order number and phone are carried as hidden fields in that form's `POST` body (never in the URL, `localStorage`, or `sessionStorage`).
 
-**`/account/orders`** — Loading (skeleton rows), Empty ("You have not placed any orders yet." + Shop link), Error (message + Retry button, already present), Success with Previous/Next. Page changes ignore stale responses.
+**`/account/orders`** — Empty ("You have not placed any orders yet." + Shop link), Error (message + Retry link), Success with Previous/Next pagination links.
 
-**`/account/orders/[orderNumber]`** — Loading, Error/404, Success. `TrackOrderAction` shows, when `trackOrder.available` is true, a **Track Order** button (48px) that stores `trackOrder.trackingId` in `sessionStorage` under one key and navigates to `/track-order`; the form reads and clears the key on mount and **pre-fills the input without submitting**. When `available` is false it shows exactly "Shipment: Not yet created" and "Tracking: Not available yet" (§4.14.5) with no button. *Why not a query string:* the root `<PixelInit />` sends the full page URL to Meta (spec 18), and a tracking identifier must not travel there.
+**`/account/orders/{orderNumber}`** — Error/404, Success. `<x-account.track-order-action>` shows, when `trackOrder.available` is true, a **Track Order** button (48px): a small `POST /track-order/prefill` form that stores the tracking ID in the session as a one-time value and redirects to `/track-order`, which pre-fills the input **without submitting** and clears the value. When `available` is false it shows exactly "Shipment: Not yet created" and "Tracking: Not available yet" (§4.14.5) with no button. *Why not a query string:* the Meta Pixel sends the full page URL to Meta (spec 18), and a tracking identifier must not travel there.
 
 #### Forms
 
-| Form | Fields | UX-only validation | Errors |
+| Form | Fields | Browser hints (UX only) | Errors |
 | --- | --- | --- | --- |
-| Track Order | `Order ID / Tracking ID` (text, required, `autoComplete="off"`, `autoCapitalize="off"`, `spellCheck={false}`), helper text exactly as §4.14.3 | trim; 4–64 chars; allowed characters | inline message under the field; backend `VALIDATION_ERROR` shown the same way |
-| Guest lookup | `Order Number` (text, required), `Phone Number` (`type="tel"`, `inputMode="tel"`, placeholder `01XXXXXXXXX`, required) | both non-empty; phone accepts `+880…`, `880…`, `01…` (no stripping — the backend normalizes) | **one** generic message for every non-429 failure; never says which field was wrong |
+| Track Order | `Order ID / Tracking ID` (text, required, `autocomplete="off"`, `autocapitalize="off"`, `spellcheck="false"`), helper text exactly as §4.14.3 | `pattern`, `minlength=4`, `maxlength=64` | inline message under the field (from `$errors`) |
+| Guest lookup | `Order Number` (text, required), `Phone Number` (`type="tel"`, `inputmode="tel"`, placeholder `01XXXXXXXXX`, required) | both required; phone accepts `+880…`, `880…`, `01…` (no stripping — the server normalizes) | **one** generic message for every non-429 failure; never says which field was wrong |
 
-Labels are always visible above the inputs (not placeholders), inputs 16px font / 44px+ height, submit 48px full-width on mobile.
+Labels are always visible above the inputs (not placeholders), inputs 16px font / 44px+ height, submit 48px full-width on mobile. Both forms carry `@csrf`.
 
 #### Progress trail and status display
 
-`ShipmentProgressTrail` renders the shipment lifecycle from the **normalized `events` only**:
+`<x-orders.progress-trail>` renders the shipment lifecycle from the **normalized `events` only**:
 
-- Nodes are, in order, `CREATED → SHIPPED → IN_TRANSIT → OUT_FOR_DELIVERY → DELIVERED`, each labelled with `shipmentStatusLabel()`. A node is "reached" when an event with that status exists or a later node is reached; its timestamp is `occurredAt` and is shown **only** when an event supplies it. A node with no event never shows an invented time or description.
+- Nodes are, in order, `CREATED → SHIPPED → IN_TRANSIT → OUT_FOR_DELIVERY → DELIVERED`, each labelled with the shared label map. A node is "reached" when an event with that status exists or a later node is reached; its timestamp is `occurredAt` and is shown **only** when an event supplies it. A node with no event never shows an invented time or description.
 - `DELIVERY_FAILED` and `RETURNED` render as terminal exception nodes in place of the remaining nodes, not as a second trail.
 - Current status is the response's `shipmentStatus`; the current node carries a text "Current" marker (not colour alone) and `aria-current="step"`.
 - Rendered as an ordered list: vertical on mobile, horizontal from `md`.
-- **Clarification of the bullet above:** the bullet's trail names ("Order Confirmed", "Picked Up") are narrative. `frontend` §2 and §4.14.6 forbid showing an order-status value on this page and require exact enum values with the §3.8 labels, so the trail starts at "Created" and uses "Shipped" for the `SHIPPED` enum. See the conflicts list.
+- **Clarification of the bullet above:** narrative trail names such as "Order Confirmed" and "Picked Up" are not used. `frontend` §2 and §4.14.6 forbid showing an order-status value on this page and require exact enum values with the §3.8 labels, so the trail starts at "Created" and uses "Shipped" for the `SHIPPED` enum.
 
 Order, payment and shipment status are three separate badges wherever they appear together (guest result, account detail, account list rows) — never merged, never derived from each other.
 
@@ -320,61 +323,40 @@ Order, payment and shipment status are three separate badges wherever they appea
 
 - 375px first, verified at 320px, no horizontal scroll; forms are single-column at every width up to `md` and constrained to `max-w-md` above it.
 - Controls ≥ 44px, primary submit and Track Order button 48px; 8px between adjacent targets.
-- Result regions are `aria-live="polite"`; errors `role="alert"`; focus moves to the result heading after success and to the first invalid field on a validation error.
+- Result regions are `aria-live="polite"`; errors `role="alert"`; the result heading receives focus on load (`autofocus` on the heading's tabindex target) and the first invalid field on a validation error.
 - Tracking IDs and order numbers use the monospace token and `break-all` so they wrap on 320px.
-- No timers, no auto-refresh, no animation beyond the loading label.
+- No timers, no auto-refresh, no animation beyond the submitting label.
 
 #### Analytics
 
-No page in this slice fires an event of its own. The root `<PixelInit />` fires `PageView` as for every route. Customer order pages are where spec 18's opportunistic **Pixel-side `Purchase`** would be attached (see spec 18 frontend detail and its gap on `purchaseEventId`); until the order payloads carry that id, these pages fire nothing.
+No page in this slice fires an event of its own. The storefront layout's `<x-meta-pixel>` fires `PageView` as for every page. Customer order pages are where spec 18's opportunistic **Pixel-side `Purchase`** is attached, using `purchaseEventId` from the order payload.
 
 #### What the frontend must NOT do
 
 - Gate `/track-order` or `/orders/lookup` behind a session, or redirect a guest to login.
-- Merge the two lookups into one form, one endpoint, one result, or share a limiter assumption between them (§4.14.1).
+- Merge the two lookups into one form, one route, one result, or share a limiter between them (§4.14.1).
 - Show an order-status value, order number, payment data, full address, or internal id on the Track Order result.
 - Tell a customer which field of a failed lookup was wrong, or vary wording between "unknown" and "mismatch".
 - Fabricate a tracking ID, an event, a timestamp or an estimated date; synthesize a "Preparing" step when there is no shipment.
 - Put an Order Number, phone number or tracking ID in a URL, `localStorage`, analytics payload or log line; use `GET` for either lookup; cache lookup results.
-- Link to or accept an internal order id (the current list links to `/account/orders/${order.id}` — see below).
-- Decide `paymentResubmissionAllowed`, `trackOrder.available`, or any status itself.
+- Link to or accept an internal order id — every customer link uses the order number.
+- Decide `paymentResubmissionAllowed`, `trackOrder.available`, or any status in the view.
 - Claim tracking is available before a shipment exists — including on spec 11's order-confirmation view (§4.14.7): that page must say the customer can track the order once it ships, and offer the guest lookup / Track Order link, not a tracking promise.
 
-#### Existing code to reconcile
+#### Conversion note
 
-- `GuestOrderLookupForm.tsx` calls `GET /api/customer/orders/lookup?order_number=&phone_number=` and models `deliveryAddressSummary` as an object and `shipment.courier`; the spec is `POST /api/orders/lookup` with `{ orderNumber, phoneNumber }` and a string summary. Rebuild against the spec's types.
-- `OrderDetailView.tsx` / `OrderHistoryList.tsx` / `app/account/orders/[id]` use the internal `id` (`/account/orders/${order.id}`, `OrderSummary.id`). The route and API are `:orderNumber` (acceptance 17/18); remove `id` from the summary/detail types and the links.
-- `OrderDetailView.tsx` shows "A courier shipment has not been created for this order yet." — replace with the §4.14.5 wording above, and add `TrackOrderAction`.
-- `SiteHeader.tsx`, `SiteFooter.tsx` and `CheckoutWizard.tsx` (line ~210) link "Track Order" to `/orders/lookup`; the header hides it below `sm`.
-- `lib/account.ts` `ShipmentInfo` uses `courier`; the spec's tracking block uses `courierName`/`trackingUrl`.
+The original Next.js implementation had these mismatches, which the Laravel build must not carry over: the guest lookup called `GET /api/customer/orders/lookup?order_number=&phone_number=` (identifiers in the URL) and modelled the address summary as an object; the account pages used the internal order `id` in routes and links; the header and footer pointed "Track Order" at `/orders/lookup` and hid it below `sm`. The Laravel pages follow this spec instead: `POST` lookups, order-number routes, and the nav entry pointing at `/track-order` at every width.
 
-#### Backend gaps (all resolved — see Contract additions and Gap resolutions)
+#### Backend gaps (all resolved — see Contract additions)
 
-1. **The two `found: false` responses are indistinguishable** (`{ found: false, message }` for both the generic and the §4.14.4 "not available yet" cases), so the frontend cannot show the guest-lookup pointer only in the second. Interim: the pointer is shown for both. A `reason` field would allow the narrower behaviour; it must stay non-enumerating.
-2. **`GET /api/customer/orders` has no defined row projection.** The list needs order number, date, three statuses and total; only the detail shape is specified (as "the guest field set plus…").
-3. **No status history or event list in the customer order detail**, yet the account detail is asked to show "a vertical timeline with checkmarks." Without events the frontend can show only the three current-status badges and the Track Order action; it will not synthesize a timeline from the current status.
-4. **Payment resubmission from the guest lookup has no proof-of-ownership field.** Spec 11's `PaymentSubmissionRequest` carries `idempotencyKey` and `transactionId` only, while its error table implies an order/phone check. The form needs the phone to be part of that request (or a short-lived token returned by the lookup).
-5. **`purchaseEventId` is absent** from the guest lookup and customer order payloads (needed by spec 18's Pixel `Purchase`).
-6. **Track Order `shipmentStatus` is described as a "display label per §3.8"** but typed as the enum. The frontend maps the enum itself; confirm the API returns the enum.
+1. The two `found: false` responses are distinguished by `reason` (`GENERIC` / `NOT_AVAILABLE_YET`), still non-enumerating.
+2. `CustomerOrderListItem` defines the account list row projection.
+3. `statusHistory` gives the account detail a real timeline; no step is synthesized when it is empty.
+4. Payment resubmission from the guest lookup carries `phone_number` as proof of ownership with the order number.
+5. `purchaseEventId` is in the guest lookup and customer order payloads (spec 18).
+6. `shipmentStatus` is always the enum; the views own the labels.
 
-#### Spec-vs-spec / spec-vs-PRD conflicts (decisions in Gap resolutions)
-
-- Bullet trail ("Order Confirmed … Picked Up") versus §4.14.6, `frontend` §2 and the §3.8 label map: resolved in favour of the PRD/skill as described above.
-- Spec 15's routes (`/track-order`, `/account/orders/[orderNumber]`) versus the implemented `/orders/lookup` nav links and `[id]` account route.
-- The `design` skill's Order Tracking page (status timeline, "Payment Verified", "Estimated delivery") implies order-status steps and data the customer payloads do not carry; the PRD-aligned, data-backed subset above is what is built.
-
-#### Gap resolutions and frontend consequences
-
-| Gap | Decision |
-| --- | --- |
-| 1 | `reason` discriminates the two `found:false` cases. The guest-lookup pointer link is shown **only** for `NOT_AVAILABLE_YET`; `GENERIC` shows the message alone (no hint that an order may exist). Wording is the backend `message` verbatim in both. |
-| 2 | `CustomerOrderListItem` above; `OrderSummary` in `lib/account.ts` drops `id` and gains `placedAt`, `itemCount`. Links are `/account/orders/${orderNumber}`. |
-| 3 | The account detail renders a real vertical timeline from `statusHistory` (three kinds shown with their own labels, checkmark per reached entry, timestamp from `occurredAt`). No step is synthesized when the history is empty. |
-| 4 | The resubmission form sends `phoneNumber` (held in memory from the lookup form) with the order number; the order-scoped route stays unauthenticated. |
-| 5 | `purchaseEventId` is returned as above and consumed by spec 18's `PurchasePixel`. |
-| 6 | The API returns the enum; the frontend owns labels. |
-
-**Conflicts decided.** (a) Trail nodes use §3.8 labels from the shipment enum; the narrative "Order Confirmed"/"Picked Up" names are dropped. (b) Navigation points to `/track-order`; `/orders/lookup` remains the guest lookup and is linked from the Track Order page, checkout confirmation and account area. (c) The account detail route is `/account/orders/[orderNumber]`. (d) The `design` skill's order-tracking timeline is satisfied by `statusHistory`, not by invented steps.
+**Conflicts decided.** (a) Trail nodes use §3.8 labels from the shipment enum; the narrative "Order Confirmed"/"Picked Up" names are dropped. (b) Navigation points to `/track-order`; `/orders/lookup` remains the guest lookup and is linked from the Track Order page, checkout confirmation and account area. (c) The account detail route is `/account/orders/{orderNumber}`. (d) The `design` skill's order-tracking timeline is satisfied by `statusHistory`, not by invented steps.
 
 ## Security requirements
 
@@ -408,17 +390,17 @@ No page in this slice fires an event of its own. The root `<PixelInit />` fires 
 5. A webhook and a poll reporting the same transition result in one application.
 6. A sync-driven shipment `DELIVERED` moves the order to `DELIVERED` atomically; a COD order's `payment_status` remains `PENDING_COLLECTION` (§5.21.3, §5.21.4).
 7. A sync-driven `DELIVERY_FAILED → RETURNED` moves the order to `RETURNED` and restores stock, atomically (§5.21.6).
-8. `POST /api/track-order` with a valid courier id returns courier name, shipment status, events, and the tracking link; the payload contains **no** order status, no order number, no full address, no payment data, and no internal id (§4.14.3, §4.14.6).
+8. `POST /track-order` with a valid courier id returns courier name, shipment status, events, and the tracking link; the payload contains **no** order status, no order number, no full address, no payment data, and no internal id (§4.14.3, §4.14.6).
 9. An unknown tracking id and a tracking id belonging to another order return byte-identical responses (§4.16).
 10. A store Order Number for an order with no shipment returns the §4.14.4 "not available yet" message, and no tracking identifier is fabricated.
-11. `POST /api/orders/lookup` with a matching pair returns the §2.9.6 field set.
+11. `POST /orders/lookup` with a matching pair returns the §2.9.6 field set.
 12. A correct Order Number with a wrong phone, and a nonexistent Order Number, return byte-identical responses with the same status code (§2.9.7).
 13. The guest lookup response contains no risk-check data, no payment screenshot reference, no full Transaction ID, and no admin note (§2.9.6).
 14. Phone formatting variants (`+880…`, `880…`, `01…`) all match the same order.
 15. Exhausting the Track Order limiter does not affect the guest lookup limiter, and vice versa (§4.16).
 16. Exceeding either limit returns `429` with `Retry-After` and a message that does not reveal whether the identifier exists (§11.2).
 17. No route in this slice accepts an order id or customer id as a URL parameter for a public lookup.
-18. `GET /api/customer/orders` returns only the session customer's orders; requesting another customer's order number returns `404`.
+18. `GET /account/orders` returns only the session customer's orders; requesting another customer's order number returns `404`.
 19. A customer who ordered as a guest and later claimed the account (§2.9.8) sees those orders in their history without any data migration.
 20. An order without a shipment shows `trackOrder.available: false` and the account page renders "Shipment: Not yet created" (§4.14.5).
 21. The header, mobile menu, and footer each contain a link labelled exactly "Track Order" pointing at `/track-order` (§4.14.8).
@@ -454,7 +436,7 @@ Per the `test` skill §1 (idempotent courier sync is a named required case) and 
 ## Open questions / assumptions
 
 1. **Webhook support and signature schemes.** §4.6 hedges with "whether received via webhook or polling, depending on what the selected courier API supports," and §11.8 requires signature verification without naming a scheme (CLAUDE.md §6 forbids guessing an external API). *Assumption:* implement both paths; enable the webhook only for a provider whose current documentation defines one, and use that provider's documented signature mechanism. Polling is the guaranteed baseline, so tracking works even where no webhook exists.
-2. **Polling schedule.** No PRD gives an interval. *Assumption:* every 15 minutes for shipments in active states, env-configurable, run by the deployment's scheduler rather than an in-process timer (§11.4). A tighter interval would multiply provider calls for little customer benefit.
+2. **Polling schedule.** No PRD gives an interval. *Assumption:* every 15 minutes for shipments in active states, env-configurable, run by Laravel's scheduler from cron (spec 23 H-1: a plan that only allows 15-minute cron still meets this interval) rather than an in-process timer (§11.4). A tighter interval would multiply provider calls for little customer benefit.
 3. **The §4.14.4 vs. §4.16 tension.** §4.14.4 requires an honest "not available yet" message when the customer has entered a store Order Number, while §4.16 requires that the endpoint never distinguish an existing identifier from a nonexistent one. *Assumption:* the resolution described above — the honest message is returned only for a real Order Number with no shipment, where no order detail is disclosed, and everything else is generic. **Flagged as a genuine tension between two sections of the same PRD**; the alternative (always generic) would violate the explicit wording and leave customers with no path forward.
 4. **`courier_order_id` uniqueness across couriers.** §4.15 treats the identifier as courier-scoped. *Assumption:* the lookup returns the generic not-found on a multi-courier collision rather than guessing, which is both safe and consistent with §4.16. A collision is unlikely but not structurally prevented.
 5. **Tracking event history depth.** §4.14.3 says events are shown "where the courier provides them." *Assumption:* whatever the adapter returns, normalized and capped at a reasonable number for display; no event is invented to fill a gap in the trail (§4.14.4's no-fabrication rule extends naturally here).

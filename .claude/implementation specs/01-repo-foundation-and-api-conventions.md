@@ -1,19 +1,20 @@
-# 01 — Repository Foundation, Express Bootstrap, and Shared API Conventions
+# 01 — Repository Foundation, Laravel Bootstrap, and Shared Conventions
 
 ## Goal
 
-After this slice the repository contains a working, typed, two-application workspace: a Node/Express/TypeScript REST API that boots, connects to Supabase PostgreSQL with the service-role key, exposes a health endpoint, and enforces a single shared request/response/error convention; and a Next.js/React/TypeScript/Tailwind frontend that boots, has the design system's tokens configured in Tailwind, and can call the API through one typed HTTP client. No business feature exists yet — this slice exists so that every later slice plugs into one layering convention, one error shape, one validation mechanism, and one migration runner instead of inventing its own.
+After this slice the repository contains a working Laravel 12 (PHP 8.3) application in `laravel/` that boots, connects to MySQL, exposes a health endpoint, and enforces one shared request/response/error convention for both Blade pages and the small set of JSON endpoints. It renders a base Blade layout styled with the design system's Tailwind tokens (CSS/JS built locally with Vite, compiled assets committed to the deploy), with Alpine.js available for small interactive pieces. No business feature exists yet. This slice exists so that every later slice plugs into one layering convention, one error shape, one validation mechanism (Form Requests) and one migration mechanism (Laravel migrations) instead of inventing its own.
 
 ## Requirement references
 
-- `01-overview.md` §1.1 — fixed stack (Next.js/React/TypeScript/Tailwind; Node/Express/TypeScript REST; PostgreSQL via Supabase; Supabase Storage); all DB access through the Express backend using the service-role key; browser never talks to Supabase directly; RLS is not the authorization mechanism.
+- `01-overview.md` §1.1 — fixed stack (Laravel Blade + Tailwind + Alpine.js frontend; PHP 8.3 / Laravel 12 backend; MySQL 8 / MariaDB 10.6+; Laravel filesystem storage; one shared cPanel host, cron, no Node at runtime); all DB access goes through Laravel; the browser never talks to the database; authorization is enforced in Laravel.
 - `01-overview.md` §1 — two interfaces: Customer Storefront and Admin/Manager Back-office.
-- `11-security-hardening.md` §11.5 — HTTPS/HSTS, `helmet` headers, CORS restricted to deployed frontend origins, cookie flags.
-- `11-security-hardening.md` §11.6 — every endpoint validates input against an explicit schema (zod/joi) before business logic; parameterized DB access only.
-- `11-security-hardening.md` §11.4 — request body size limits (`express.json({ limit: '100kb' })`), pagination mandatory on all list endpoints.
-- `11-security-hardening.md` §11.9 — secrets only in environment variables, never committed.
-- `06-rbac.md` §5.19 — role values constrained to `ADMIN` / `MANAGER` / `CUSTOMER` (the enum is created in spec 02; this spec only establishes the TypeScript type location).
-- Skills: `backend` §1–2 (fixed stack, routes → controllers → services → data access layering), `database` §0, §1, §5, §6 (access pattern, `snake_case`, migrations, pagination), `frontend` §1, §8 (stack, design tokens), `security` §0 (Express is the only authorization layer).
+- `11-security-hardening.md` §11.5 — HTTPS/HSTS, security headers, same-origin (no CORS), cookie flags, CSRF.
+- `11-security-hardening.md` §11.6 — every endpoint validates input against explicit rules before business logic; parameterized DB access only.
+- `11-security-hardening.md` §11.4 — request body size limits (100 KB for ordinary requests), pagination mandatory on all list endpoints.
+- `11-security-hardening.md` §11.9 — secrets only in `.env`, never committed.
+- `06-rbac.md` §5.19 — role values constrained to `ADMIN` / `MANAGER` / `CUSTOMER` (the column is created in spec 02; this spec only establishes the `App\Enums\UserRole` location).
+- Skills: `backend` §1–2 (fixed stack, routes → controllers → Form Requests → services → Eloquent layering), `database` §0, §1, §5, §6 (access pattern, `snake_case`, migrations, pagination), `frontend` §1, §8 (stack, design tokens), `security` §0 (Laravel is the only authorization layer).
+- Conversion context: spec **23** §1–§2 (hosting constraints and project layout).
 
 ## Depends on
 
@@ -23,69 +24,68 @@ None. This is the first slice.
 
 **In scope**
 
-- Workspace layout: `backend/` (Express API) and `frontend/` (Next.js app), each with its own `package.json` and `tsconfig.json`, plus a root `package.json` with workspace scripts.
-- Backend: Express bootstrap, TypeScript strict config, environment-variable loading and startup validation, Supabase service-role client singleton, `helmet`, CORS allowlist, JSON body size limit, request-ID middleware, structured logger, centralized error handler, `zod` validation middleware, standard success/error envelope, pagination helper, `GET /api/health`.
-- Backend layering skeleton: `routes/`, `controllers/`, `services/`, `repositories/`, `middleware/`, `lib/`, `types/`, `config/`.
-- Migration runner and the `migrations/` directory convention with an empty baseline migration.
-- Frontend: Next.js App Router project, Tailwind configured with the exact design-system palette/spacing/typography tokens, Inter from Google Fonts, base layout, a typed `apiClient` wrapper, and a `/` placeholder page.
-- `.env.example` for both apps; `.gitignore` covering `.env*` and `.secrets/`.
-- Test runner configured (Vitest or Jest — pick one and use it project-wide) with one passing smoke test per app.
+- Laravel 12 project in `laravel/` with `composer.json`, `package.json` (build-time only: Vite, Tailwind, Alpine.js), `phpunit.xml`, Pest.
+- Backend: `bootstrap/app.php` middleware and exception configuration, `.env` loading, `config/site.php` (identity), `config/frabrilike.php` (operational parameters), MySQL connection, security-header middleware, request-body limit middleware, request-ID middleware, structured logging with redaction, centralized exception rendering, Form Request base class rejecting unknown fields, standard JSON success/error envelope for `/api/*`, pagination convention, `GET /api/health`.
+- Layering skeleton: `app/Http/Controllers`, `app/Http/Requests`, `app/Http/Middleware`, `app/Services`, `app/Models`, `app/Enums`, `app/Exceptions`, `app/Support`.
+- Laravel migrations directory (`database/migrations/`), the framework's own tables (`migrations`, `cache`, `cache_locks`, `sessions`, `jobs`, `job_batches`, `failed_jobs`) and no business table.
+- Frontend: Blade layouts `layouts/storefront.blade.php` and `layouts/admin.blade.php`, Tailwind configured with the exact design-system tokens, Inter font, Alpine.js entry, a small `resources/js/api.js` fetch helper for JSON calls, and a `/` placeholder page.
+- Scheduler entry point (`routes/console.php`) and the single cron line documented (spec 23 §10).
+- `.env.example`; `.gitignore` covering `.env*`, `.secrets/`, `vendor/`, `node_modules/`, `storage/*.key`.
+- Pest configured against a separate MySQL test database with one passing smoke test.
 
 **Out of scope / deferred**
 
-- Any table other than the migration-tracking table — deferred to spec **02**.
-- Any authentication or RBAC middleware — deferred to spec **03**.
-- Rate limiting — deferred to spec **04** (this slice only leaves the middleware mount point).
-- Supabase Storage buckets — deferred to spec **06**.
+- Any business table — deferred to spec **02**.
+- Any authentication or RBAC — deferred to spec **03**.
+- Rate limiting — deferred to spec **04** (this slice only reserves the middleware position).
+- Storage disks for uploads — deferred to spec **06**.
 - Any storefront or admin page beyond a placeholder — deferred to specs **07** onward.
-- CDN/WAF and deployment infrastructure (`11-security-hardening.md` §11.4 explicitly calls this a deployment concern, not application code).
+- CDN/WAF and hosting infrastructure (`11-security-hardening.md` §11.4 calls this a deployment concern; see spec 23 §10).
 
 ## Database changes
 
-Migration file: `backend/migrations/0001_baseline.sql`
+Migration files: Laravel's default `0001_01_01_000000_create_users_table.php` is **replaced** (the `users` table is defined in spec 02), keeping only:
 
-Creates only the migration bookkeeping table (if the chosen runner does not create it itself):
+- `0001_01_01_000001_create_cache_table.php` — `cache`, `cache_locks` (database cache store; used for rate limits and locks, since there is no Redis).
+- `0001_01_01_000002_create_jobs_table.php` — `jobs`, `job_batches`, `failed_jobs` (database queue, drained by the cron-driven scheduler).
+- `2026_12_01_000001_create_sessions_table.php` — `sessions` (database session driver).
 
-| Column | Type | Null | Default | Notes |
-| --- | --- | --- | --- | --- |
-| `id` | `text` | NOT NULL | — | PRIMARY KEY; migration filename |
-| `applied_at` | `timestamptz` | NOT NULL | `now()` | |
-
-Also enable the `pgcrypto` extension so later migrations can use `gen_random_uuid()`:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-```
+Laravel creates and maintains the `migrations` bookkeeping table itself.
 
 Conventions fixed here and binding on every later spec (per the `database` skill §1, §5):
 
+- MySQL 8 / MariaDB 10.6+, InnoDB, `utf8mb4` / `utf8mb4_unicode_ci`.
 - `snake_case` table and column names; plural table names.
-- Every table has `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `created_at timestamptz NOT NULL DEFAULT now()`, `updated_at timestamptz NOT NULL DEFAULT now()` unless the spec states otherwise.
-- All money columns are `numeric(12,2)` in BDT. Never floating point.
-- Migrations are numbered `NNNN_description.sql`, forward-only, never edited after being applied.
+- Every table has `id char(36)` (UUID, `$table->uuid('id')->primary()`, model `use HasUuids`), `created_at` and `updated_at` as `datetime(6)` in UTC (`$table->datetimes(6)`) unless the spec states otherwise.
+- All money columns are `decimal(12,2)` in BDT, cast `decimal:2`. Never floating point. Arithmetic uses `brick/math` `BigDecimal`.
+- Status/enum columns are `varchar(32)` with a `CHECK (col IN (...))` and a PHP backed enum cast.
+- Migrations are timestamp-named Laravel migrations, forward-only once deployed, never edited after being applied to production.
 
 ## Backend work
 
 ### Directory layout
 
 ```text
-backend/
-  src/
-    config/        env.ts (schema-validated env loading), constants.ts
-    lib/           supabase.ts (service-role client), logger.ts, errors.ts, pagination.ts
-    middleware/    requestId.ts, validate.ts, errorHandler.ts, notFound.ts
-    routes/        index.ts, health.routes.ts
-    controllers/
-    services/
-    repositories/
-    types/         api.ts, role.ts
-    app.ts         (builds the Express app; exported for tests)
-    server.ts      (binds the port)
-  migrations/
-  tests/
+laravel/
+  app/
+    Enums/          UserRole.php (values fixed in spec 02)
+    Exceptions/     AppException.php + ValidationFailed, Unauthorized, Forbidden, NotFound,
+                    Conflict, InvalidTransition, RateLimited, Upstream, Internal
+    Http/
+      Controllers/  HealthController.php
+      Middleware/   AssignRequestId.php, SecurityHeaders.php, LimitRequestBody.php
+      Requests/     BaseFormRequest.php (rejects unknown fields)
+    Services/       HealthService.php
+    Support/        ApiResponse.php, SiteUrl.php
+  bootstrap/app.php (routing, middleware groups, exception rendering)
+  config/site.php, config/frabrilike.php
+  database/migrations/
+  resources/views/layouts/, resources/css/app.css, resources/js/app.js, resources/js/api.js
+  routes/web.php, routes/api.php, routes/console.php
+  tests/Pest.php, tests/TestCase.php, tests/shared/
 ```
 
-Layering rule (per the `backend` skill §2), binding on all later specs: **route → controller → service → repository → Supabase.** A route never contains business logic; a controller never queries the database; only a repository touches the Supabase client.
+Layering rule (per the `backend` skill §2), binding on all later specs: **route → middleware → controller → Form Request → service → Eloquent model.** A route file never contains logic; a controller never builds queries or applies business rules; only services write to the database.
 
 ### Routes
 
@@ -93,155 +93,143 @@ Layering rule (per the `backend` skill §2), binding on all later specs: **route
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | none | none |
 
-```ts
+```php
 // GET /api/health -> 200
-type HealthResponse = {
-  status: 'ok';
-  uptimeSeconds: number;
-  database: 'ok' | 'unavailable';
-};
+// { "data": { "status": "ok", "uptimeSeconds": int, "database": "ok" | "unavailable" } }
 ```
 
-The handler performs one trivial `select` against Supabase to report `database`. It never returns version strings, env values, or connection details.
+The handler performs one trivial `SELECT 1` through the DB connection to report `database`. It never returns version strings, env values, or connection details. `uptimeSeconds` is measured from the deployed release's boot timestamp stored in the cache. PHP has no long-running process, so this is "time since last deploy", which is documented in the response docs.
 
-### Shared API envelope (`src/types/api.ts`)
+### Shared JSON envelope (`app/Support/ApiResponse.php`)
 
-Every endpoint in every later spec uses these shapes. No endpoint invents its own.
+Every JSON endpoint in every later spec uses these shapes. No endpoint invents its own. Blade pages do not use the envelope; they receive view data and flashed errors.
 
-```ts
-export type ApiSuccess<T> = { data: T };
-
-export type ApiListSuccess<T> = {
-  data: T[];
-  pagination: { page: number; pageSize: number; total: number; totalPages: number };
-};
-
-export type ApiError = {
-  error: {
-    code: string;          // stable machine-readable code, e.g. 'VALIDATION_ERROR'
-    message: string;       // safe, user-presentable text — never a stack trace or driver error
-    details?: Array<{ field: string; message: string }>; // field errors only
-  };
-  requestId: string;
-};
+```text
+Success:      { "data": T }
+List success: { "data": T[], "pagination": { "page", "pageSize", "total", "totalPages" } }
+Error:        { "error": { "code": string, "message": string,
+                           "details"?: [{ "field": string, "message": string }] },
+                "requestId": string }
 ```
 
-### Error taxonomy (`src/lib/errors.ts`)
+### Exception taxonomy (`app/Exceptions/`)
 
-An `AppError` base class with subclasses mapping to fixed status codes. Later specs reference these by name rather than hand-writing status codes.
+An `AppException` base class with subclasses mapping to fixed status codes. Later specs reference these by name rather than hand-writing status codes.
 
 | Class | Status | `code` |
 | --- | --- | --- |
-| `ValidationError` | 400 | `VALIDATION_ERROR` |
-| `UnauthorizedError` | 401 | `UNAUTHORIZED` |
-| `ForbiddenError` | 403 | `FORBIDDEN` |
-| `NotFoundError` | 404 | `NOT_FOUND` |
-| `ConflictError` | 409 | `CONFLICT` |
-| `InvalidTransitionError` | 409 | `INVALID_TRANSITION` |
-| `RateLimitError` | 429 | `RATE_LIMITED` |
-| `UpstreamError` | 502 | `UPSTREAM_ERROR` |
-| `InternalError` | 500 | `INTERNAL_ERROR` |
+| `ValidationFailed` (also Laravel's `ValidationException`) | 400 for `/api/*` (422 is remapped to keep the existing contract); redirect back with errors for Blade forms | `VALIDATION_ERROR` |
+| `Unauthorized` (also `AuthenticationException`) | 401 / redirect to the right login page | `UNAUTHORIZED` |
+| `Forbidden` (also `AuthorizationException`) | 403 | `FORBIDDEN` |
+| `NotFound` (also `ModelNotFoundException`) | 404 | `NOT_FOUND` |
+| `Conflict` | 409 | `CONFLICT` |
+| `InvalidTransition` | 409 | `INVALID_TRANSITION` |
+| `RateLimited` (also `ThrottleRequestsException`) | 429 + `Retry-After` | `RATE_LIMITED` |
+| `Upstream` | 502 | `UPSTREAM_ERROR` |
+| `Internal` | 500 | `INTERNAL_ERROR` |
 
-The centralized error handler is the only place that writes an error response. It logs the full error server-side with the request ID; it returns only `code`, `message`, and field-level `details` to the client. An unrecognized thrown value becomes `INTERNAL_ERROR` with the generic message `"An unexpected error occurred."` — the original message is never forwarded to the client (`security` skill: error hygiene).
+`bootstrap/app.php` → `withExceptions()` is the only place that turns an exception into a response. It logs the full exception with the request ID. For `/api/*` it returns only `code`, `message` and field-level `details`. For web routes it renders `resources/views/errors/{status}.blade.php` or redirects back with a flashed message. Any unrecognized exception becomes `INTERNAL_ERROR` with the generic message `"An unexpected error occurred."`; the original message is never sent to the client (`security` skill: error hygiene). `APP_DEBUG=false` in production is a hard rule.
 
-### Validation middleware (`src/middleware/validate.ts`)
+### Validation (`app/Http/Requests/BaseFormRequest.php`)
 
-```ts
-validate({ body?: ZodSchema; query?: ZodSchema; params?: ZodSchema })
-```
+Every write endpoint has a Form Request extending `BaseFormRequest`. Its `rules()` define the accepted fields. A `prepareForValidation()`/`after()` hook rejects any input key not present in `rules()` (the equivalent of today's `.strict()` schemas), producing a `VALIDATION_ERROR` naming the unknown field (`11-security-hardening.md` §11.6). Controllers read only `$request->validated()`. Query-string filters use the same mechanism.
 
-Runs before the controller, uses `.strict()` schemas so unknown fields are rejected rather than passed through (`11-security-hardening.md` §11.6), and throws `ValidationError` with per-field `details`. Every route in every later spec mounts this.
+### Pagination
 
-### Pagination helper (`src/lib/pagination.ts`)
+A shared `PageSize` rule (`page` ≥ 1 default 1, `pageSize` 1–100 default 20) and `ApiResponse::paginated($paginator)` building the `pagination` block. Blade list pages use `->paginate($pageSize)->withQueryString()`. Mandatory on every list (`11-security-hardening.md` §11.4).
 
-A shared `paginationQuerySchema` (`page` ≥ 1 default 1, `pageSize` 1–100 default 20) and a helper that converts it to Supabase `range()` bounds and builds the `pagination` block. Mandatory on every list endpoint (`11-security-hardening.md` §11.4).
+### Database access
 
-### Supabase client (`src/lib/supabase.ts`)
+Laravel's `mysql` connection from `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, with `charset=utf8mb4`, `collation=utf8mb4_unicode_ci`, `strict=true` and the session time zone forced to `+00:00`. The credentials exist only in `.env` on the server. They are never logged, never returned in a response, and never rendered into a view.
 
-A single module-level client created from `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`. It is imported only by files under `repositories/`. The service-role key is never logged, never returned in a response, and never referenced in `frontend/`.
+### Configuration
 
-### Configuration (`src/config/env.ts`)
+`.env` is read only by `config/*.php`. Application code reads `config('...')`, and `php artisan config:cache` is used in production. `AppServiceProvider::boot()` checks that the required keys are present (`APP_KEY`, `APP_URL`, `DB_*`) and throws a startup error naming the missing key but never printing any value.
 
-Environment variables are parsed through a zod schema at startup; a missing or malformed required variable aborts the process with a message naming the variable but never printing its value.
+Required in this slice: `APP_NAME=Frabrilike`, `APP_ENV`, `APP_KEY`, `APP_DEBUG`, `APP_URL` (`https://frabrilike.com` in production), `APP_TIMEZONE=UTC`, `LOG_CHANNEL`, `LOG_LEVEL`, `DB_*`, `CACHE_STORE=database`, `SESSION_DRIVER=database`, `QUEUE_CONNECTION=database`.
 
-Required in this slice: `NODE_ENV`, `PORT`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CORS_ALLOWED_ORIGINS` (comma-separated), `LOG_LEVEL`. Also declared here (consumed from spec **02** onward, where `withTransaction` is built): `DATABASE_URL` and `PG_POOL_MAX` (default `10`) — the direct PostgreSQL connection and its explicit pool cap. The cap is set deliberately rather than left at the driver default, because the `pg` pool and the Supabase client draw on the same instance's connection limit; exhausting it would fail order creation under load (spec 02, assumption 3).
-
-### Middleware order (`src/app.ts`)
+### Middleware order (`bootstrap/app.php`)
 
 ```text
-requestId
-  → helmet
-  → cors (allowlist from CORS_ALLOWED_ORIGINS; never '*')
-  → express.json({ limit: '100kb' })
-  → request logger
-  → [rate limiters — mount point reserved for spec 04]
-  → routes
-  → notFound
-  → errorHandler
+global:   TrustProxies (only for the real proxy, spec 23 O-5)
+          → AssignRequestId (sets X-Request-Id, Log::withContext)
+          → SecurityHeaders
+          → LimitRequestBody (100 KB default; upload routes override, spec 06)
+web:      EncryptCookies → StartSession → ShareErrorsFromSession → VerifyCsrfToken
+          → [rate limiters — reserved for spec 04] → routes
+api:      [rate limiters — reserved for spec 04] → routes   (JSON only; session-aware
+          JSON routes used by Alpine.js are registered in the web group under /api so
+          they keep the session and CSRF)
 ```
+
+No CORS: storefront, back-office and JSON endpoints share one origin (`config/cors.php` allows no other origin).
 
 ## Frontend work
 
-- Next.js App Router project in `frontend/`, TypeScript strict, Tailwind CSS.
-- `tailwind.config.ts` defines the design system's exact tokens (`design` skill, "Color Palette" / "Typography" / "Spacing System"). No colour outside this set may be used by any later spec:
+- Blade layouts in `resources/views/layouts/`: `storefront.blade.php` (header, footer, `<x-seo>` slot, Meta Pixel slot reserved for spec 18) and `admin.blade.php` (back-office shell). `<html lang="en">`, mobile-first, 16px page gutters, English-only chrome.
+- `tailwind.config.js` defines the design system's exact tokens (`design` skill, "Color Palette" / "Typography" / "Spacing System"). No colour outside this set may be used by any later spec:
   - `primary #DC143C`, `primary-hover #B01030`, `primary-active #A00E2A`, `secondary #1F2937`, `accent #059669`, `success #10B981`, `error #DC2626`, `warning #F59E0B`, `info #0EA5E9`, `background #FFFFFF`, `surface #F9FAFB`, `text-primary #111827`, `text-secondary #6B7280`, `text-tertiary #9CA3AF`, `border #E5E7EB`.
   - Spacing scale on a 4px base: `xs 4`, `sm 8`, `md 12`, `lg 16`, `xl 20`, `2xl 24`, `3xl 32`.
   - Breakpoints: `sm 375`, `md 768`, `lg 1024`, `xl 1280`, `2xl 1536`.
-  - Font family Inter, loaded via `next/font/google`.
-- `frontend/src/lib/apiClient.ts`: a single typed fetch wrapper that reads `NEXT_PUBLIC_API_BASE_URL`, sends `credentials: 'include'`, unwraps `ApiSuccess<T>`, and throws a typed `ApiClientError` carrying `code`/`message`/`details` so every later page can render backend validation errors rather than inventing its own (`frontend` skill §2, §10).
-- Root layout: mobile-first, 16px page gutters, English-only chrome, `<html lang="en">`.
-- A `/` placeholder page that calls `GET /api/health` and renders explicit loading / error / success states — this exists to prove the loading/error/success discipline required of every later page.
-- No Supabase client, anon key, or service-role key anywhere in `frontend/` — ever.
+  - Font family Inter, self-hosted from `public/fonts` (or the Google Fonts stylesheet allowed by CSP).
+  - `content` covers `resources/views/**/*.blade.php` and `resources/js/**/*.js`.
+- `resources/js/app.js` starts Alpine.js. `resources/js/api.js` is a single `fetch` wrapper for JSON calls. It sends the `X-CSRF-TOKEN` header from `<meta name="csrf-token">`, unwraps `{ data }`, and throws an error object carrying `code`/`message`/`details`, so every Alpine component can render server validation errors rather than inventing its own (`frontend` skill §2, §10).
+- `@vite(['resources/css/app.css', 'resources/js/app.js'])` in both layouts. `npm run build` runs on the developer machine. `public/build/` is deployed. The server never runs Node.
+- A `/` placeholder page rendered by a controller that calls `HealthService`. It shows the result or a rendered error message, which proves the error/success discipline required of every later page.
+- No database credential, API key or secret is ever passed to a view or into JavaScript.
 
 ## Security requirements
 
-- `helmet` is enabled with CSP, `X-Content-Type-Options`, frame-ancestors, `Referrer-Policy`, and HSTS in production (§11.5).
-- CORS is an explicit allowlist built from `CORS_ALLOWED_ORIGINS`; wildcard origin is never used, and credentials are only allowed for allowlisted origins (§11.5).
-- JSON body limit `100kb` globally; upload endpoints get their own larger, separately-bounded limit in spec 06 (§11.4).
-- All environment secrets come from env vars; `.env*` and `.secrets/` are gitignored; no credential literal appears in any tracked file (§11.9, `06-rbac.md` §5.12.1).
-- The error handler never leaks stack traces, SQL text, Supabase error payloads, or env values to the client.
-- Rate limiting is *not* implemented here but the mount point is reserved so spec 04 does not have to restructure `app.ts`.
-- RLS is not used as an authorization control anywhere (`01-overview.md` §1.1); every later route performs its own Express-layer check.
+- `SecurityHeaders` sets CSP, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'` (via CSP) / `X-Frame-Options: DENY`, `Referrer-Policy`, and HSTS in production (§11.5). `.htaccess` redirects HTTP to HTTPS.
+- Same-origin only; no CORS allowance for any other origin (§11.5).
+- Body limit 100 KB globally through `LimitRequestBody`; upload routes get their own larger, separately-bounded limit in spec 06 (§11.4). PHP `post_max_size` is the outer bound.
+- All secrets come from `.env`; `.env*` and `.secrets/` are gitignored; no credential literal appears in any tracked file (§11.9, `06-rbac.md` §5.12.1).
+- The exception renderer never leaks stack traces, SQL text, driver error payloads, or env values. `APP_DEBUG=false` in production.
+- CSRF protection is on for every web route from this slice onward.
+- Rate limiting is *not* implemented here, but its middleware position is reserved so spec 04 does not have to restructure `bootstrap/app.php`.
+- Authorization lives only in Laravel middleware, gates and policies (`01-overview.md` §1.1). Every later route performs its own server-side check.
 
 ## Data integrity / idempotency
 
 No business data exists yet. Two conventions established here carry forward:
 
-- The migration runner records each applied migration in `schema_migrations` and refuses to re-apply one, so running migrations repeatedly is safe.
-- Money is `numeric(12,2)` everywhere; no later spec may introduce a float money column.
+- `php artisan migrate` records each applied migration in `migrations` and never re-applies one, so running it repeatedly is safe.
+- Money is `decimal(12,2)` everywhere, with `BigDecimal` arithmetic; no later spec may introduce a float money column or float arithmetic on money.
 
 ## Acceptance criteria
 
-1. `npm run migrate` against a fresh Supabase database applies `0001_baseline.sql` and creates `schema_migrations`; running it a second time applies nothing and exits 0.
-2. `npm run dev --workspace backend` starts the API and `GET http://localhost:PORT/api/health` returns `200` with `{"data":{"status":"ok","uptimeSeconds":<n>,"database":"ok"}}`.
-3. Starting the backend with `SUPABASE_SERVICE_ROLE_KEY` unset aborts with a message naming the variable, and the message does not contain any other secret's value.
-4. A request to `GET /api/health` from an origin not in `CORS_ALLOWED_ORIGINS` is rejected by CORS; a request from an allowlisted origin succeeds.
-5. A `POST` to any route with a body larger than 100kb returns `413`, not a parsed request.
-6. A route wired with `validate({ body: z.object({ a: z.string() }).strict() })` rejects `{"a":"x","b":1}` with `400` and `error.code === 'VALIDATION_ERROR'` naming field `b`.
-7. Forcing a thrown `Error('boom')` inside a controller returns `500` with `error.message === 'An unexpected error occurred.'` — the string `boom` appears in the server log with the request ID, and nowhere in the HTTP response body.
+1. `php artisan migrate` against a fresh MySQL database creates the framework tables (`migrations`, `cache`, `cache_locks`, `sessions`, `jobs`, `job_batches`, `failed_jobs`); running it a second time reports "Nothing to migrate" and exits 0.
+2. `php artisan serve` (locally) or the cPanel deployment serves `GET /api/health` with `200` and `{"data":{"status":"ok","uptimeSeconds":<n>,"database":"ok"}}`.
+3. Booting with `APP_KEY` or `DB_DATABASE` unset fails with a message naming the key, and the message does not contain any other secret's value.
+4. A cross-origin `fetch` to a JSON endpoint from another origin receives no `Access-Control-Allow-Origin` header; a same-origin call succeeds.
+5. A `POST` with a body larger than 100 KB to a non-upload route returns `413`, not a parsed request.
+6. A Form Request with `rules() = ['a' => 'required|string']` rejects `{"a":"x","b":1}` with `400` and `error.code === 'VALIDATION_ERROR'` naming field `b`.
+7. Throwing `new RuntimeException('boom')` inside a controller returns `500` with `error.message === 'An unexpected error occurred.'`. The string `boom` appears in the log with the request ID and nowhere in the HTTP response body.
 8. Every error response contains a `requestId` matching the `X-Request-Id` response header.
-9. `npm run dev --workspace frontend` serves `/` at 375px width with no horizontal scroll; the page shows a loading state, then either the health result or a rendered error message.
-10. `grep -ri "supabase" frontend/src` returns no match; `grep -r "SERVICE_ROLE" frontend/` returns no match.
-11. Response headers on any backend response include `X-Content-Type-Options: nosniff` and a `Content-Security-Policy`.
-12. `npm test` runs and passes in both workspaces.
+9. `/` renders at 375px width with no horizontal scroll and shows either the health result or a rendered error message.
+10. `grep -ri "DB_PASSWORD\|APP_KEY" resources/` returns no match, and no view receives a config value from `database.*` or `services.*`.
+11. Response headers on any response include `X-Content-Type-Options: nosniff` and a `Content-Security-Policy`.
+12. `php artisan test` passes against the MySQL test database.
 
 ## Tests required
 
-Per the `test` skill (infrastructure slice — standard coverage, no business rules yet):
+Per the `test` skill (infrastructure slice — standard coverage, no business rules yet). Folder `tests/shared/`:
 
 1. **Health endpoint** — returns `200` and the documented shape.
-2. **Env validation** — building the app with a missing required env var throws at startup and does not start listening.
-3. **Validation middleware rejects unknown fields** — proves `.strict()` schemas are the convention (business rule: `11-security-hardening.md` §11.6, "reject unknown/malformed fields rather than passing them through").
-4. **Error handler hygiene** — an unexpected thrown error produces the generic message and the original text does not appear in the response body (business rule: no internal detail leakage to clients).
-5. **CORS allowlist** — disallowed origin rejected, allowlisted origin permitted (business rule: §11.5, no wildcard CORS).
-6. **Body size limit** — an oversized JSON body is rejected with `413` (business rule: §11.4 DoS mitigation).
-7. **Pagination helper** — out-of-range `pageSize` is rejected and defaults are applied (business rule: §11.4 mandatory pagination).
-8. **Migration idempotency** — running the runner twice applies each migration once.
+2. **Config validation** — booting with a missing required key throws at startup.
+3. **Form Request rejects unknown fields** — proves the strict-input convention (business rule: `11-security-hardening.md` §11.6, "reject unknown/malformed fields rather than passing them through").
+4. **Exception hygiene** — an unexpected exception produces the generic message, and the original text does not appear in the response body (business rule: no internal detail leakage to clients).
+5. **No cross-origin access** — no CORS allow headers are sent for a foreign `Origin` (business rule: §11.5, no wildcard CORS).
+6. **Body size limit** — an oversized body is rejected with `413` (business rule: §11.4 DoS mitigation).
+7. **Pagination convention** — out-of-range `pageSize` is rejected and defaults are applied (business rule: §11.4 mandatory pagination).
+8. **Migrations are repeatable** — `migrate` twice applies each migration once; `migrate:fresh` on MySQL succeeds.
+9. **CSRF on** — a web `POST` without a token returns 419.
 
 ## Open questions / assumptions
 
-1. **Repository layout.** The PRDs never state whether backend and frontend live in one repository. *Assumption:* a single repository with `backend/` and `frontend/` workspaces, since `01-overview.md` §1.1 treats them as one system and this keeps shared TypeScript types in one place. If the client requires separate repositories, only the workspace scripts change, not the layering.
-2. **Test runner.** Not specified anywhere. *Assumption:* Vitest for both workspaces (TypeScript-native, no extra transform config). Any single choice satisfies the `test` skill as long as it is used project-wide; the skill's real requirement is a **real Postgres test database**, not mocks — so the chosen runner must support running against a live test Supabase/Postgres instance.
-3. **Logger.** Not specified. *Assumption:* `pino` with redaction configured for `authorization`, `password`, `token`, and `service_role` keys, satisfying §11.9's "never log secrets."
-4. **`express.json` limit.** §11.4 gives `100kb` as an example (`e.g.`). *Assumption:* adopt `100kb` literally as the global default; upload endpoints override it in spec 06.
-5. **Session transport.** `02-customer.md` §2.4 requires an httpOnly signed token while `11-security-hardening.md` §11.5 says bearer/JWT reduces CSRF exposure but any cookie session still needs CSRF protection. This is decided in spec **03**, not here; this slice only sets `credentials: 'include'` on the client so either choice works without a rewrite.
+1. **Repository layout.** *Assumption:* the Laravel app lives in `laravel/` inside this repository, while the original `backend/`/`frontend/`/`shared/` folders remain as the reference until spec 23's cut-over (spec 23 O-2).
+2. **Test runner.** Pest on PHPUnit, against a real MySQL test database (never SQLite, because CHECK constraints, generated columns and uniques are part of what is tested). This is the `test` skill's real requirement.
+3. **Logger.** Laravel's Monolog `daily` channel in `storage/logs`, with a processor that redacts `password`, `token`, `authorization`, `secret` and `access_token` keys, satisfying §11.9's "never log secrets".
+4. **Body limit.** §11.4 gives `100kb` as an example (`e.g.`). *Assumption:* adopt 100 KB literally as the global default; upload routes override it in spec 06.
+5. **Session transport.** Cookie-based Laravel sessions (database driver) with CSRF, decided in spec **03**. JSON calls from Alpine.js are same-origin and carry the session cookie automatically.
+6. **Uptime.** PHP has no persistent process, so `uptimeSeconds` reports time since the last deploy/cache warm. It is informational only.

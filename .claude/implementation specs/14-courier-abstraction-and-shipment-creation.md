@@ -12,7 +12,7 @@ After this slice a confirmed order can be shipped without anyone retyping custom
 - `04-courier-shipment.md` §4.3 — a bKash shipment may be created only after payment verification and order confirmation.
 - `04-courier-shipment.md` §4.4 — a COD shipment follows manual customer confirmation; the COD amount is sent so the courier can collect; payment stays `Pending Collection` until collected, updated by courier sync or manually.
 - `04-courier-shipment.md` §4.5 — store the returned Parcel ID / Consignment ID / Tracking ID against the shipment and order; the Admin/Manager can view courier and tracking information.
-- `04-courier-shipment.md` §4.8 — courier integration runs in the Express backend, never from the React frontend; courier credentials remain on the backend and are never exposed.
+- `04-courier-shipment.md` §4.8 — courier integration runs in the Laravel application on the server, never from the browser; courier credentials remain on the backend and are never exposed.
 - `04-courier-shipment.md` §4.9 — a common courier service layer with the four operations; each implementation conforms to the **same method contract — same input shape, same return shape**; provider-specific fields and statuses are **normalized into the shared status vocabulary** before returning to the core system; "Pathao" and "Steadfast" are illustrative, **not a hardcoded closed set** — the courier list must be data-driven so a third can be added without changing a fixed enum.
 - `04-courier-shipment.md` §4.11 — shipment-creation failure handling: record the failure, display the error in the Order Panel, keep the order `Confirmed`/`Processing`, allow retry, allow changing courier, prevent `Shipped` until creation succeeds and the parcel is handed over; **no automatic duplicate shipment when the courier API is temporarily unavailable**; the **concurrent creation guard** — while a shipment is `CREATING`, a second Create Shipment request for the same order must be rejected rather than dispatched concurrently; retry only once settled into `CREATION_FAILED`.
 - `04-courier-shipment.md` §4.15 — the internal store Order Number ≠ the courier Order ID / Parcel ID / Tracking ID; the shipment record holds `shipment_id`, `order_id`, `courier`, `courier_order_id`/`parcel_id`/`tracking_id`, `shipment_status` — **no duplicate identifier fields are introduced**.
@@ -29,9 +29,9 @@ After this slice a confirmed order can be shipped without anyone retyping custom
 ## Depends on
 
 - **01** — API conventions, errors, env loading.
-- **02** — the address model and its discriminators, `withTransaction`, `audit_logs`.
-- **03** — `requirePermission`.
-- **04** — `safeFetch` (SSRF-guarded outbound HTTP), `authenticatedCeiling`.
+- **02** — the address model and its discriminators, `DB::transaction()`, `audit_logs`.
+- **03** — permission gates (`can:`).
+- **04** — `SafeHttp` (SSRF-guarded outbound HTTP on Laravel's HTTP client), `auth-ceiling`.
 - **11** — `orders`, `order_items`, `shipments`.
 - **12** — `transitionShipmentStatus()`, the `CourierCancellationPort` interface, `status_sequence`.
 - **13** — the admin order detail page, whose shipment slot this slice fills.
@@ -41,7 +41,7 @@ After this slice a confirmed order can be shipped without anyone retyping custom
 **In scope**
 
 - `couriers` registry table (data-driven, per §4.9) and `courier_credentials` configuration.
-- The `CourierAdapter` interface and its four operations with one shared input/output contract.
+- The `App\Services\Courier\Contracts\CourierAdapter` interface and its four operations with one shared input/output contract.
 - Pathao and Steadfast adapters, including status normalization.
 - Shipment creation with the `CREATING` concurrency lock, retry, and change-courier.
 - Parcel/tracking identifier storage.
@@ -58,7 +58,7 @@ After this slice a confirmed order can be shipped without anyone retyping custom
 
 ## Database changes
 
-Migration file: `backend/migrations/0014_couriers_and_shipments.sql`
+Migration file: `database/migrations/2026_12_01_001200_create_courier_tables.php`
 
 ### `couriers` — the data-driven registry (§4.9)
 
@@ -66,18 +66,18 @@ Migration file: `backend/migrations/0014_couriers_and_shipments.sql`
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `code` | `text` | NOT NULL | — | PK, e.g. `PATHAO`, `STEADFAST` |
-| `name` | `text` | NOT NULL | — | Display name |
-| `adapter_key` | `text` | NOT NULL | — | Which registered adapter implementation handles it |
-| `is_enabled` | `boolean` | NOT NULL | `true` | Available for selection |
-| `supports_cancel` | `boolean` | NOT NULL | `true` | Drives §5.21.7's cancellation rule |
-| `supports_tracking` | `boolean` | NOT NULL | `true` | §4.6 "where supported by the courier API" |
+| `code` | `varchar(255)` | NOT NULL | — | PK, e.g. `PATHAO`, `STEADFAST` |
+| `name` | `varchar(255)` | NOT NULL | — | Display name |
+| `adapter_key` | `varchar(255)` | NOT NULL | — | Which registered adapter implementation handles it |
+| `is_enabled` | `tinyint(1)` | NOT NULL | `1` | Available for selection |
+| `supports_cancel` | `tinyint(1)` | NOT NULL | `1` | Drives §5.21.7's cancellation rule |
+| `supports_tracking` | `tinyint(1)` | NOT NULL | `1` | §4.6 "where supported by the courier API" |
 | `tracking_url_template` | `text` | NULL | — | e.g. `https://…/{trackingId}` (§2.9.6, §4.14.3's tracking link) |
-| `display_order` | `integer` | NOT NULL | `0` | |
-| `config` | `jsonb` | NOT NULL | `'{}'` | Non-secret settings (store id, default weight, zone defaults) |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL | `now()` | |
+| `display_order` | `int` | NOT NULL | `0` | |
+| `config` | `json` | NOT NULL | `(JSON_OBJECT())` | Non-secret settings (store id, default weight, zone defaults); MySQL 8.0.13+ expression default (MariaDB: set by the model) |
+| `created_at` / `updated_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
 
-Seeded with `PATHAO` and `STEADFAST`. Adding a third courier is an insert plus an adapter module — no migration, no enum change, no order-management change (§4.9).
+Seeded with `PATHAO` and `STEADFAST` by `CourierSeeder` (idempotent `upsert` on `code`). Adding a third courier is an insert plus an adapter class bound in the registry — no migration, no enum change, no order-management change (§4.9).
 
 **Credentials are not stored here.** They live in environment variables (`PATHAO_CLIENT_ID`, `PATHAO_CLIENT_SECRET`, `STEADFAST_API_KEY`, `STEADFAST_SECRET_KEY`, plus base URLs), resolved by adapter key (§4.8, §5.5, §11.9). The `database` skill §4 is explicit that third-party secrets do not belong in an application-queryable table.
 
@@ -87,19 +87,19 @@ Spec 11 created the row; spec 12 added `status_sequence` and the error columns. 
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK — §4.15's `shipment_id` |
-| `order_id` | `uuid` | NOT NULL | FK → `orders(id)`; `UNIQUE` — one shipment per order |
-| `courier_code` | `text` | NULL | FK → `couriers(code)`; §4.15's `courier` |
-| `status` | `shipment_status` | NOT NULL | §4.15's `shipment_status` |
-| `courier_order_id` | `text` | NULL | §4.15's `courier_order_id` / `parcel_id` / `tracking_id` — **one field**, not three |
-| `tracking_url` | `text` | NULL | Resolved from the courier's template |
-| `cod_amount` | `numeric(12,2)` | NULL | What the courier was told to collect (§4.4, §8.16b) |
-| `declared_weight_grams` | `integer` | NULL | §4.2 |
-| `status_sequence` | `integer` | NOT NULL | From spec 12 |
+| `id` | `char(36)` | NOT NULL | PK — §4.15's `shipment_id` |
+| `order_id` | `char(36)` | NOT NULL | FK → `orders(id)`; `UNIQUE` — one shipment per order |
+| `courier_code` | `varchar(255)` | NULL | FK → `couriers(code)`; §4.15's `courier` |
+| `status` | `varchar(32)` | NOT NULL | §4.15's `shipment_status` |
+| `courier_order_id` | `varchar(255)` | NULL | §4.15's `courier_order_id` / `parcel_id` / `tracking_id` — **one field**, not three |
+| `tracking_url` | `varchar(255)` | NULL | Resolved from the courier's template |
+| `cod_amount` | `decimal(12,2)` | NULL | What the courier was told to collect (§4.4, §8.16b) |
+| `declared_weight_grams` | `int` | NULL | §4.2 |
+| `status_sequence` | `int` | NOT NULL | From spec 12 |
 | `last_error` / `last_error_at` / `last_error_courier` | — | NULL | §5.21.5 |
-| `created_with_courier_at` | `timestamptz` | NULL | |
-| `shipped_at` | `timestamptz` | NULL | Parcel handover |
-| `cancelled_with_courier_at` | `timestamptz` | NULL | |
+| `created_with_courier_at` | `datetime(6)` | NULL | |
+| `shipped_at` | `datetime(6)` | NULL | Parcel handover |
+| `cancelled_with_courier_at` | `datetime(6)` | NULL | |
 
 §4.15 warns against treating the store Order Number and the courier identifier as interchangeable. They are separate columns on separate tables (`orders.order_number`, `shipments.courier_order_id`), and no code path assigns one from the other.
 
@@ -107,16 +107,16 @@ Spec 11 created the row; spec 12 added `status_sequence` and the error columns. 
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `shipment_id` | `uuid` | NULL | FK → `shipments(id)` |
-| `courier_code` | `text` | NOT NULL | |
-| `operation` | `text` | NOT NULL | `CREATE` \| `DETAILS` \| `TRACK` \| `CANCEL` |
-| `request_digest` | `text` | NOT NULL | Hash of the outbound payload — **not** the payload, which contains customer PII |
-| `http_status` | `integer` | NULL | |
-| `succeeded` | `boolean` | NOT NULL | |
+| `id` | `char(36)` | NOT NULL | PK |
+| `shipment_id` | `char(36)` | NULL | FK → `shipments(id)` |
+| `courier_code` | `varchar(255)` | NOT NULL | |
+| `operation` | `varchar(16)` | NOT NULL | `CREATE` \| `DETAILS` \| `TRACK` \| `CANCEL` |
+| `request_digest` | `varchar(255)` | NOT NULL | Hash of the outbound payload — **not** the payload, which contains customer PII |
+| `http_status` | `int` | NULL | |
+| `succeeded` | `tinyint(1)` | NOT NULL | |
 | `error_message` | `text` | NULL | Redacted, provider-supplied text |
-| `duration_ms` | `integer` | NULL | |
-| `created_at` | `timestamptz` | NOT NULL | `now()` |
+| `duration_ms` | `int` | NULL | |
+| `created_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` |
 
 §5.21.5 requires storing the courier API error, the failure timestamp, and the courier used. This table holds the full call history; `shipments.last_error*` holds the latest for fast display. Storing a digest rather than the body keeps customer PII out of a log-shaped table (`database` skill §4).
 
@@ -124,44 +124,46 @@ Spec 11 created the row; spec 12 added `status_sequence` and the error columns. 
 
 ### The adapter contract (§4.9)
 
-One interface, identical input and output shapes for every provider, in `services/courier/types.ts`:
+One interface, identical input and output shapes for every provider, in `app/Services/Courier/Contracts/` (readonly DTO classes):
 
-```ts
-export type CourierShipmentRequest = {
-  orderReference: string;              // orders.order_number
-  recipient: {
-    name: string; phone: string;
-    division: string; district: string;
-    areaUnitType: 'UPAZILA' | 'THANA'; areaUnitName: string;
-    wardUnitType: 'UNION' | 'WARD';    wardUnitName: string;
-    detailedAddress: string; postalCode: string | null;
-  };
-  items: Array<{ name: string; quantity: number }>;
-  orderAmount: number;                 // orders.total_amount — discounted (§4.2, §8.16b)
-  codAmount: number;                   // total_amount for COD, 0 for a prepaid bKash order
-  weightGrams: number;
-  deliveryInstructions: string | null;
-};
+```php
+final readonly class CourierShipmentRequest {
+    public function __construct(
+        public string $orderReference,          // orders.order_number
+        public array $recipient,                // name, phone, division, district, area_unit_type (UPAZILA|THANA),
+                                                // area_unit_name, ward_unit_type (UNION|WARD), ward_unit_name,
+                                                // detailed_address, postal_code (nullable)
+        public array $items,                    // [['name' => string, 'quantity' => int]]
+        public string $orderAmount,             // orders.total_amount — discounted (§4.2, §8.16b), decimal string
+        public string $codAmount,               // total_amount for COD, '0.00' for a prepaid bKash order
+        public int $weightGrams,
+        public ?string $deliveryInstructions,
+    ) {}
+}
 
-export type CourierShipmentResult = {
-  courierOrderId: string;              // §4.5 / §4.15 — one identifier
-  trackingUrl: string | null;
-  rawProviderReference: string | null;
-};
+final readonly class CourierShipmentResult {
+    public function __construct(
+        public string $courierOrderId,          // §4.5 / §4.15 — one identifier
+        public ?string $trackingUrl,
+        public ?string $rawProviderReference,
+    ) {}
+}
 
-export type NormalizedTracking = {
-  status: ShipmentStatus;              // the shared vocabulary (§4.9)
-  events: Array<{ status: ShipmentStatus; occurredAt: string | null; description: string }>;
-  estimatedDeliveryAt: string | null;
-  deliveryAreaSummary: string | null;  // area only — never the full address (§4.16)
-};
+final readonly class NormalizedTracking {
+    public function __construct(
+        public ShipmentStatus $status,          // the shared vocabulary (§4.9)
+        public array $events,                   // [['status' => ShipmentStatus, 'occurred_at' => ?string, 'description' => string]]
+        public ?string $estimatedDeliveryAt,
+        public ?string $deliveryAreaSummary,    // area only — never the full address (§4.16)
+    ) {}
+}
 
-export interface CourierAdapter {
-  readonly key: string;
-  createShipment(req: CourierShipmentRequest): Promise<CourierShipmentResult>;
-  getShipmentDetails(courierOrderId: string): Promise<NormalizedTracking>;
-  trackShipment(courierOrderId: string): Promise<NormalizedTracking>;
-  cancelShipment(courierOrderId: string): Promise<{ cancelled: boolean; reason?: string }>;
+interface CourierAdapter {
+    public function key(): string;
+    public function createShipment(CourierShipmentRequest $req): CourierShipmentResult;
+    public function getShipmentDetails(string $courierOrderId): NormalizedTracking;
+    public function trackShipment(string $courierOrderId): NormalizedTracking;
+    public function cancelShipment(string $courierOrderId): CancelResult;   // cancelled: bool, reason: ?string
 }
 ```
 
@@ -175,37 +177,37 @@ The mapping tables themselves must be built from the **current official document
 
 ### The courier service layer
 
-`services/courier/courierService.ts` resolves a `courier_code` to its adapter through the registry and wraps every call with `safeFetch` (spec 04), a timeout, the `courier_requests` audit row, and error normalization. Controllers never import an adapter directly — §4.8's architecture is Admin Panel → backend → Courier Service → provider.
+`App\Services\Courier\CourierService` resolves a `courier_code` to its adapter through `CourierRegistry` (adapters bound in a service provider by `adapter_key`) and wraps every call with `SafeHttp` (spec 04), an explicit `timeout()` well below PHP's `max_execution_time`, the `courier_requests` audit row, and error normalization. Controllers never construct an adapter directly — §4.8's architecture is Admin Panel → Laravel → Courier Service → provider.
 
 ### Routes
 
-All under `/api/admin`, `requireAuth('admin')` + `rateLimit('authenticatedCeiling')`.
+All in `routes/admin.php` under `/admin`, with `auth:admin` + `throttle:auth-ceiling`. They answer JSON to the Alpine.js shipment section on the order page.
 
 | Method | Path | Permission |
 | --- | --- | --- |
 | `GET` | `/couriers` | `courier.select` |
-| `GET` | `/orders/:orderNumber/shipment` | `shipment.view` |
-| `POST` | `/orders/:orderNumber/shipment` | `shipment.create` **and** `courier.select` |
-| `POST` | `/orders/:orderNumber/shipment/retry` | `shipment.retry` |
-| `POST` | `/orders/:orderNumber/shipment/change-courier` | `shipment.courier.change` **and** `courier.select` |
-| `POST` | `/orders/:orderNumber/shipment/mark-shipped` | `shipment.create` |
+| `GET` | `/orders/{orderNumber}/shipment` | `shipment.view` |
+| `POST` | `/orders/{orderNumber}/shipment` | `shipment.create` **and** `courier.select` |
+| `POST` | `/orders/{orderNumber}/shipment/retry` | `shipment.retry` |
+| `POST` | `/orders/{orderNumber}/shipment/change-courier` | `shipment.courier.change` **and** `courier.select` |
+| `POST` | `/orders/{orderNumber}/shipment/mark-shipped` | `shipment.create` |
 | `GET` | `/courier-config` | `courier.manage` |
-| `PATCH` | `/courier-config/:code` | `courier.manage` |
+| `PATCH` | `/courier-config/{code}` | `courier.manage` |
 
 The split between `courier.select` and `courier.manage` is §5.16's explicit disambiguation: a default Manager can pick Pathao or Steadfast per order (`courier.select`, `Yes`) but cannot reconfigure provider settings (`courier.manage`, `Assigned`). Creation additionally requires `courier.select` because choosing the courier is part of the request.
 
 ### Create Shipment — the concurrency lock (§4.11)
 
-Inside `withTransaction`:
+Inside `DB::transaction()`:
 
-1. `SELECT … FOR UPDATE` on the order and shipment rows.
+1. `lockForUpdate()` on the order and shipment rows.
 2. **Guard by current shipment status** — §4.11's concurrent-creation guard:
    - `CREATING` → reject `409 SHIPMENT_CREATION_IN_PROGRESS`. "A second Create Shipment request for the same order… must be rejected rather than dispatched to the courier API concurrently."
    - `CREATED` or later → reject `409 SHIPMENT_ALREADY_EXISTS`; §4.11 says the UI "should simply reflect the existing state rather than resubmitting."
    - `NOT_CREATED` or `CREATION_FAILED` → proceed.
 3. Verify the order is `CONFIRMED` or `PROCESSING`. A bKash order additionally requires `payment_status = 'PAID_VERIFIED'` (§4.3); a COD order does not (§4.4).
 4. Validate the selected courier exists and is enabled.
-5. `transitionShipmentStatus(→ CREATING)` (spec 12) — **the lock is the state itself**, held in a committed row so it survives across requests and processes.
+5. `transitionShipmentStatus(→ CREATING)` (spec 12) — **the lock is the state itself**, held in a committed row so it survives across requests and PHP processes. The provider call itself happens **after** this transaction commits (never inside it), and the result is written in a second short transaction.
 6. Commit, then call the courier **outside** the transaction. Holding a database transaction open across a slow third-party call would block the row for the provider's entire latency.
 
 Then, in a second transaction:
@@ -231,11 +233,11 @@ Both require the shipment to be `CREATION_FAILED`; anything else is rejected, pe
 
 ### `CourierCancellationPort` (§5.21.7)
 
-```ts
-cancelForOrder(orderId): Promise<{ cancelled: boolean; reason?: string }>
+```php
+public function cancelForOrder(string $orderId): CancelResult;   // cancelled: bool, reason: ?string
 ```
 
-Registered with spec 12 at startup. When an order with a shipment at `CREATED` or later is cancelled, spec 12 calls this; a `cancelled: false` result blocks the cancellation with `409 COURIER_CANCELLATION_FAILED`, per §5.21.7's "must be blocked or escalated to Admin/Manager rather than silently leaving the shipment active." A courier whose registry row has `supports_cancel = false` returns `cancelled: false` with that reason rather than pretending success.
+Bound in the service container as spec 12's `CourierCancellationPort` implementation. When an order with a shipment at `CREATED` or later is cancelled, spec 12 calls this; a `cancelled: false` result blocks the cancellation with `409 COURIER_CANCELLATION_FAILED`, per §5.21.7's "must be blocked or escalated to Admin/Manager rather than silently leaving the shipment active." A courier whose registry row has `supports_cancel = false` returns `cancelled: false` with that reason rather than pretending success.
 
 ### Amounts sent to the courier (§4.2, §8.16b, §8.21)
 
@@ -260,9 +262,11 @@ Registered with spec 12 at startup. When an order with a shipment at `CREATED` o
 
 ### Contract additions (decided — resolve the frontend gaps)
 
-These additions complete the contract above; they add no business behaviour. Migration `0014` gains one column: `couriers.supports_reference_lookup boolean NOT NULL DEFAULT false` (true only for an adapter whose provider can look a parcel up by merchant reference; drives the ambiguous-failure retry path above).
+These additions complete the contract above; they add no business behaviour. The courier migration includes one more column: `couriers.supports_reference_lookup boolean NOT NULL DEFAULT false` (true only for an adapter whose provider can look a parcel up by merchant reference; drives the ambiguous-failure retry path above).
 
-```ts
+```text
+Shapes below are `field: type` descriptions of the JSON returned to the Alpine.js shipment section; *Request entries are Form Requests.
+
 type CourierOption = { code: string; name: string };                       // GET /couriers, ordered by display_order, enabled only
 
 type ShipmentView = {                                                      // every shipment endpoint returns this
@@ -279,7 +283,7 @@ type ShipmentView = {                                                      // ev
   allowedActions: Array<'CREATE_SHIPMENT'|'RETRY_SHIPMENT'|'CHANGE_COURIER'|'MARK_SHIPPED'>;  // derived: shipment state + order readiness (§4.3/§4.4) + the actor's permissions
 };
 
-type CreateShipmentRequest = { courierCode: string };                      // POST /shipment and /shipment/change-courier; .strict()
+type CreateShipmentRequest = { courierCode: string };                      // POST /shipment and /shipment/change-courier; unknown fields rejected
 // retry and mark-shipped take no body.
 
 type CourierConfigView = {                                                 // GET /courier-config rows
@@ -289,7 +293,7 @@ type CourierConfigView = {                                                 // GE
   config: Record<string, string | number>;
   configSchema: Array<{ key: string; label: string; type: 'string' | 'number' }>;   // declared by the adapter
 };
-type UpdateCourierConfigRequest = {                                        // PATCH /courier-config/:code; .strict(), at least one field
+type UpdateCourierConfigRequest = {                                        // PATCH /courier-config/{code}; unknown fields rejected, at least one field
   isEnabled?: boolean; displayOrder?: number; trackingUrlTemplate?: string | null;
   config?: Record<string, string | number>;                                // keys must be in the adapter's configSchema; unknown keys → 400
 };
@@ -297,12 +301,12 @@ type UpdateCourierConfigRequest = {                                        // PA
 
 - `allowedActions` is computed in one place from the same guards `createShipment` enforces, so the UI never re-derives readiness. It is advisory; every route still enforces its own guards.
 - `trackingUrlTemplate` is validated server-side: `https://` and exactly one `{trackingId}` placeholder.
-- **Call history**: `GET /api/admin/orders/:orderNumber/shipment/requests` (`shipment.view`, paginated) returns `{ operation, succeeded, httpStatus, durationMs, errorMessage (redacted), createdAt }` per `courier_requests` row — never the digest, never PII.
+- **Call history**: `GET /admin/orders/{orderNumber}/shipment/requests` (`shipment.view`, paginated) returns `{ operation, succeeded, httpStatus, durationMs, errorMessage (redacted), createdAt }` per `courier_requests` row — never the digest, never PII.
 - Secrets can never be written through `config`: the schema is an allowlist per adapter and the adapters declare only non-secret keys.
 
 ## Frontend work
 
-The shipment section of `/admin/orders/[orderNumber]` (spec 13's slot), following the `design` skill's Shipment Creation modal.
+The shipment section of `/admin/orders/{orderNumber}` (spec 13's slot), following the `design` skill's Shipment Creation modal.
 
 - **Before creation**: courier radio list from `GET /couriers` (48px rows, data-driven — never hardcoded names, per §4.9), read-only order info, read-only delivery address, the COD amount pre-filled from the order total for COD orders, and a full-width 48px `Create Shipment` button.
 - **During creation**: the button enters a loading state and the section reflects `CREATING`; the control is disabled so a second click cannot fire — and the backend's `CREATING` guard is the real protection (`frontend` §2).
@@ -318,42 +322,40 @@ The bullets above stay as the behavioural summary. This section pins how they ar
 
 #### Pages and access
 
-| Surface | Route | Who | Backend 403 |
+| Surface | Route | Who | Server 403 |
 | --- | --- | --- | --- |
-| Shipment section | slot inside `/admin/orders/[orderNumber]` (spec 13's page; today `app/admin/(shell)/orders/[id]/page.tsx`) | Admin session. Section visible with `shipment.view`. **Create** needs `shipment.create` **and** `courier.select`; **Retry** needs `shipment.retry`; **Change courier** needs `shipment.courier.change` **and** `courier.select`; **Mark as shipped** needs `shipment.create` | Inline `role="alert"` inside the section: "You do not have permission to do this." The rest of the order page stays usable. The action's button is disabled until the page is reloaded. A 403 on the initial `GET …/shipment` replaces the section body with the same message instead of an empty card. |
-| Courier settings | `/admin/settings/couriers` (new, `app/admin/(shell)/settings/couriers/page.tsx`) | `courier.manage` only | Full-page "You do not have access to courier settings." state (no redirect loop). The nav entry is added to `ADMIN_NAV_ITEMS` in `lib/admin/nav.ts` with `requires: 'courier.manage'`, so it is hidden for a default Manager (UX only, §5.16). |
+| Shipment section | the `@include('admin.orders.partials.shipment')` slot inside `/admin/orders/{orderNumber}` (spec 13's Blade page) | Admin session. Section visible with `@can('shipment.view')`. **Create** needs `shipment.create` **and** `courier.select`; **Retry** needs `shipment.retry`; **Change courier** needs `shipment.courier.change` **and** `courier.select`; **Mark as shipped** needs `shipment.create` | Inline `role="alert"` inside the section: "You do not have permission to do this." The rest of the order page stays usable. The action's button is disabled until the page is reloaded. A 403 on the initial `GET …/shipment` replaces the section body with the same message instead of an empty card. |
+| Courier settings | `/admin/settings/couriers` (`resources/views/admin/settings/couriers.blade.php`) | `courier.manage` only (route `can:courier.manage`) | The standard 403 page (no redirect loop). The nav entry in the admin layout is wrapped in `@can('courier.manage')`, so it is hidden for a default Manager (UX only, §5.16). |
 
-A 401 on either surface is handled by the existing admin shell (`app/admin/(shell)/layout.tsx` redirects to `/admin/login`). Neither surface is indexable — the admin layout already renders no SEO metadata and `app/robots.ts` disallows `/admin`.
+A 401 on either surface is handled by `auth:admin` (redirect to `/admin/login`). Neither surface is indexable — the admin layout sends `noindex` and `/robots.txt` disallows `/admin`.
 
-#### Components
+#### Blade components and Alpine.js
 
-All under `frontend/src/components/admin/orders/shipment/` unless stated. Every component is a client component calling the shared `lib/apiClient.ts` (`apiGet`/`apiPost`/`apiPatch`; failures arrive as `ApiClientError` with `.code`, `.status`, `.message`).
+All under `resources/views/admin/orders/shipment/` unless stated. The shipment section is one Blade partial with an Alpine.js component (`x-data="shipmentSection(...)"`, defined in `resources/js/admin/shipment.js`) that calls the JSON routes through `resources/js/api.js` (errors arrive with `.code`, `.status`, `.message`, `.details`).
 
-| Component | Props | Reuses | Notes |
+| Component | Inputs | Reuses | Notes |
 | --- | --- | --- | --- |
-| `ShipmentSection.tsx` | `orderNumber: string`, `order: { paymentMethod; deliveryAddress; amounts; items }` (the object spec 13's page already loaded — **no second order fetch**), `onOrderChanged(): void` | `useAdminSession().hasPermission` (`lib/admin/session.tsx`), `Button` (`components/admin/Button.tsx`), `ShipmentStatusBadge` (`components/admin/orders/OrderStatusBadges.tsx`) | Replaces the read-only "Shipment" `<section>` that spec 13's page already renders (it shows status, courier, `courierOrderId`, `lastError` only). Owns the shipment fetch and the state machine of the section. Calls `onOrderChanged()` after any successful action so spec 13's page refetches the order (creation can advance the order to `PROCESSING` server-side; the frontend never sets it). |
-| `CourierPicker.tsx` | `value: string \| null`, `onChange(code)`, `disabled: boolean` | — | Radio list, one 48px row per courier returned by `GET /api/admin/couriers`. Row label is the API's `name`; **no courier name appears in the component source** (§4.9, acceptance 22). Radios 20×20 with a 28×28 tap area inside the 48px row. |
-| `ShipmentCreatePanel.tsx` | `orderNumber`, `order`, `mode: 'create' \| 'change'`, `onDone()` | `CourierPicker`, `Button` | Read-only order info and delivery address blocks (from the `order` prop), COD amount line, full-width 48px submit. Used for first creation and for change-courier so there is one form. |
-| `ShipmentStatusCard.tsx` | `shipment: ShipmentView` | `ShipmentStatusBadge` (`components/admin/orders/OrderStatusBadges.tsx`; labels via `statusLabel` in `lib/admin/orders.ts`), `formatMoney`, `formatDate` (`lib/account.ts`) | Courier, Parcel / Tracking ID, status badge, Track link, COD amount, timestamps. |
-| `ShipmentFailureNotice.tsx` | `shipment`, `canRetry`, `canChangeCourier`, `onRetry()`, `onChangeCourier()` | `Button` | Shows `lastError`, `lastErrorAt`, `lastErrorCourier`; the two recovery actions; the retry confirmation. |
-| `components/admin/settings/CourierConfigRow.tsx` | `courier: CourierConfigView`, `onSaved(updated)` | `FormField`, `ToggleField`, `Button` (`components/admin/*`) | One editable card per courier on the settings page. |
+| `shipment.blade.php` (section) | `$order` (the order view model spec 13's controller already loaded — **no second order fetch**), `$shipment` (initial `ShipmentView`), the current user's permissions | `<x-admin.button>`, `<x-admin.status-badge>` | Replaces the read-only shipment block in spec 13's page. Owns the shipment refresh and the state machine of the section. After any successful action it reloads the order summary block (creation can advance the order to `PROCESSING` server-side; the browser never sets it). |
+| `<x-admin.courier-picker>` | `couriers` (from `GET /admin/couriers`), `selected`, `disabled` | — | Radio list, one 48px row per courier. Row label is the server's `name`; **no courier name appears in the view source** (§4.9, acceptance 22). Radios 20×20 with a 28×28 tap area inside the 48px row. |
+| `create-panel.blade.php` | `mode: create \| change` | courier picker, button | Read-only order info and delivery address blocks (from `$order`), COD amount line, full-width 48px submit. Used for first creation and for change-courier so there is one form. |
+| `status-card.blade.php` | `ShipmentView` | status badge, `formatBdt()`, date helper | Courier, Parcel / Tracking ID, status badge, Track link, COD amount, timestamps. |
+| `failure-notice.blade.php` | `ShipmentView`, `canRetry`, `canChangeCourier` | button | Shows `lastError`, `lastErrorAt`, `lastErrorCourier`; the two recovery actions; the retry confirmation. |
+| `resources/views/admin/settings/courier-config-row.blade.php` | `CourierConfigView` | `<x-form.input>`, `<x-form.toggle>`, button | One editable card per courier on the settings page. |
 
-`ShipmentView` and `CourierConfigView` are hand-maintained mirrors in `lib/admin/types.ts`, like the existing admin types. They mirror the **table columns** of `shipments` and `couriers` (camel-cased as the rest of the API is) — the response projection itself is not specified; see gap 1.
+`ShipmentView` and `CourierConfigView` are built by one PHP method each (`ShipmentViewBuilder`, `CourierConfigViewBuilder`) and used both for the initial Blade render and for the JSON responses, so the two cannot drift.
 
-#### Data: endpoint → fields shown
+#### Data: route → fields shown
 
-| Component | Endpoint | Fields rendered |
+| Component | Route | Fields rendered |
 | --- | --- | --- |
-| `ShipmentSection` (load / refresh) | `GET /api/admin/orders/:orderNumber/shipment` | `status` (`ShipmentStatusBadge`), `courierCode`, `courierOrderId` (monospace, labelled "Parcel / Tracking ID" — never "Order ID", §4.15), `trackingUrl`, `codAmount`, `declaredWeightGrams`, `createdWithCourierAt`, `shippedAt`, `cancelledWithCourierAt`, `lastError`, `lastErrorAt`, `lastErrorCourier` |
-| `CourierPicker` | `GET /api/admin/couriers` | `code` (submitted value), `name` (label). Order is the server's order — the frontend does not re-sort. |
-| `ShipmentCreatePanel` (create) | `POST /api/admin/orders/:orderNumber/shipment` | request carries the chosen courier code only; response → `ShipmentView` |
-| `ShipmentFailureNotice` (retry) | `POST …/shipment/retry` | no body; response → `ShipmentView` |
-| `ShipmentCreatePanel` (change) | `POST …/shipment/change-courier` | chosen courier code |
-| `ShipmentStatusCard` (handover) | `POST …/shipment/mark-shipped` | no body |
-| `CourierConfigRow` (list) | `GET /api/admin/courier-config` | `code`, `name`, `isEnabled`, `displayOrder`, `trackingUrlTemplate`, `supportsCancel` and `supportsTracking` (read-only, informational), `config` (non-secret key/values) |
-| `CourierConfigRow` (save) | `PATCH /api/admin/courier-config/:code` | `isEnabled`, `displayOrder`, `trackingUrlTemplate`, `config` |
-
-The read-only order info and the COD line come from the order object spec 13 already fetched (`deliveryAddress`, `items`, `amounts.totalAmount`, `paymentMethod`). The COD line is shown **only when `paymentMethod === 'COD'`**, labelled "COD amount to collect", and is display-only — it is never submitted. After creation the card shows the stored `codAmount` from the shipment, which is the figure the courier was actually told.
+| Section (load / refresh) | `GET /admin/orders/{orderNumber}/shipment` | `status` (status badge), `courierCode`, `courierOrderId` (monospace, labelled "Parcel / Tracking ID" — never "Order ID", §4.15), `trackingUrl`, `codAmount`, `declaredWeightGrams`, `createdWithCourierAt`, `shippedAt`, `cancelledWithCourierAt`, `lastError`, `lastErrorAt`, `lastErrorCourier` |
+| Courier picker | `GET /admin/couriers` | `code` (submitted value), `name` (label). Order is the server's order — the browser does not re-sort. |
+| Create panel (create) | `POST /admin/orders/{orderNumber}/shipment` | request carries the chosen courier code only; response → `ShipmentView` |
+| Failure notice (retry) | `POST …/shipment/retry` | no body; response → `ShipmentView` |
+| Create panel (change) | `POST …/shipment/change-courier` | chosen courier code |
+| Status card (handover) | `POST …/shipment/mark-shipped` | no body |
+| Courier config row (list) | `GET /admin/settings/couriers` (Blade) / `GET /admin/courier-config` (JSON) | `code`, `name`, `isEnabled`, `displayOrder`, `trackingUrlTemplate`, `supportsCancel` and `supportsTracking` (read-only, informational), `config` (non-secret key/values) |
+| Courier config row (save) | `PATCH /admin/courier-config/{code}` | `isEnabled`, `displayOrder`, `trackingUrlTemplate`, `config` |
 
 #### States
 
@@ -369,7 +371,7 @@ The read-only order info and the COD line come from the order object spec 13 alr
 | Retry confirmation | Retry opens a confirm step (not a native `confirm()` — an in-page `role="dialog"` with focus trap): "If the courier may already have created this parcel, check the courier portal before retrying — a duplicate parcel is possible." Cancel / Retry Shipment. Shown only when `ShipmentView.retryMayDuplicate` is true. |
 | Success | After create/retry/change/mark-shipped: the section re-renders from the response, `onOrderChanged()` fires, and a polite live region announces "Shipment created." / "Marked as shipped." |
 | Action error | Backend `message` shown inline in `role="alert"` (never the raw body). Code handling: `SHIPMENT_CREATION_IN_PROGRESS` → switch to the `CREATING` state and refetch; `SHIPMENT_ALREADY_EXISTS` → refetch and reflect the existing state without resubmitting (§4.11); `ORDER_NOT_READY_FOR_SHIPMENT` and `PAYMENT_NOT_VERIFIED` → show the backend message, state unchanged; `COURIER_REQUEST_FAILED` → refetch (the shipment is now `CREATION_FAILED`) and show the sanitized message; `INVALID_TRANSITION` → refetch and reflect; `FORBIDDEN` → the 403 behaviour above; 429 → message plus the button disabled for `retryAfter` seconds; network error → "Could not reach the server" with the button re-enabled. |
-| Disabled | Every action button is disabled while any shipment request is in flight (single `inFlight` flag in `ShipmentSection`, not per button), so Create/Retry/Change/Mark cannot overlap. |
+| Disabled | Every action button is disabled while any shipment request is in flight (a single `inFlight` flag in the Alpine.js component, not per button), so Create/Retry/Change/Mark cannot overlap. |
 | Double-click | The handler returns immediately if `inFlight` is set; the button is also `disabled`+`aria-busy`. A second POST that does slip through is answered `409 SHIPMENT_CREATION_IN_PROGRESS` and handled as above. No client idempotency key exists for this endpoint (none is defined). |
 
 The cancel-order dialog belongs to spec 13, but it must render a `409 COURIER_CANCELLATION_FAILED` message verbatim and leave the order view unchanged (§5.21.7); spec 13's dialog is where that is built, this spec only fixes the contract.
@@ -378,7 +380,7 @@ The cancel-order dialog belongs to spec 13, but it must render a `409 COURIER_CA
 
 **Courier selection (create / change)** — one field: courier (radio, required). UX validation: the Create/Submit button stays disabled until a courier is selected; for change-courier the current `courierCode` is preselected-disabled so the user must pick a different one (UX convenience only — the backend accepts or rejects). Errors: a form-level `role="alert"` above the button; no per-field errors exist.
 
-**Courier settings (`CourierConfigRow`)** — fields: Enabled (toggle), Display order (integer ≥ 0, `inputMode="numeric"`), Tracking URL template (text; UX check: empty, or begins with `https://` and contains `{trackingId}`), Non-secret settings (see below). One **Save** button per card, enabled only when the card is dirty. Backend validation errors map to fields through `ApiClientError.fieldError(field)` and are shown below the matching input in `#DC2626` 12px. Disabling a courier shows a plain note: "Orders already using this courier are not affected; it will no longer be offered for new shipments." (copy only — behaviour is the backend's).
+**Courier settings (`courier-config-row`)** — fields: Enabled (toggle), Display order (integer ≥ 0, `inputmode="numeric"`), Tracking URL template (text; UX check: empty, or begins with `https://` and contains `{trackingId}`), Non-secret settings (see below). One **Save** button per card, enabled only when the card is dirty. Backend validation errors map to fields through `ApiClientError.fieldError(field)` and are shown below the matching input in `#DC2626` 12px. Disabling a courier shows a plain note: "Orders already using this courier are not affected; it will no longer be offered for new shipments." (copy only — behaviour is the backend's).
 
 **Non-secret settings** are rendered as key/value rows of text inputs (never a raw JSON box), with the standing hint "Do not enter API keys, secrets or passwords here. Credentials are configured on the server." There are **no credential fields anywhere** on this page: no key, secret, token, client-id or password input, no masked placeholder, and no "configured" value echoed back (§4.8, §5.5, §11.9). The configured / not-configured indicator is shown only if the backend supplies it (gap 4).
 
@@ -386,37 +388,35 @@ The cancel-order dialog belongs to spec 13, but it must render a `409 COURIER_CA
 
 - Mobile first at 375px, verified at 320px: the section is a single column card; courier rows, the submit button and the three recovery/handover buttons are full width, **48px** tall, 8px apart. At `md` (768px) the action buttons sit in a row and auto-width. Nothing scrolls horizontally; the Parcel / Tracking ID wraps with `break-all`.
 - The settings page is a stack of cards at 375px and a two-column grid from `lg`; every toggle and input is ≥ 44px (48px for buttons).
-- Status is always text plus colour (`StatusBadge` label), never colour alone. The `CREATING` row uses a static label — no spinner animation beyond the `Button` loading text, honouring `prefers-reduced-motion`.
+- Status is always text plus colour (status badge label), never colour alone. The `CREATING` row uses a static label — no spinner animation beyond the `Button` loading text, honouring `prefers-reduced-motion`.
 - Order, payment and shipment status stay **three separate badges** (`frontend` §2, §5.21.11); the shipment section only ever renders the shipment one.
 - Live regions: action results and errors are `role="status"` / `role="alert"`; focus moves to the section heading after a successful creation and to the alert on failure. The retry dialog traps focus, closes on Escape, and returns focus to the Retry button.
 - All fields have visible labels; radios are a `fieldset` with a `legend` ("Courier"); the Track link has text that names its destination ("Track on {courier name}" when a name is available, otherwise "Track parcel").
 
 #### Analytics
 
-None. Back-office pages fire no Meta events; spec 18's root `<PixelInit />` must not run under `/admin` (see spec 18's frontend detail).
+None. Back-office pages fire no Meta events; spec 18's `<x-meta-pixel>` is only in the storefront layout, never in `layouts/admin.blade.php` (see spec 18's frontend detail).
 
 #### What the frontend must NOT do on these surfaces
 
-- Render, request, store or log any courier credential, and never send a credential to the backend; never read a `NEXT_PUBLIC_*` courier variable.
-- Contact a courier or Pathao/Steadfast host from the browser; the browser talks only to the Express API (§4.8).
-- Hardcode courier names, codes or logos — including the `COURIER_LABELS` map in `lib/account.ts`, which is for the storefront fallback only; the admin UI uses the API's `name` (§4.9).
-- Decide whether a shipment may be created, retried or shipped. It shows buttons from `ShipmentView.allowedActions` (and `hasPermission`) and displays the backend's refusal; it does not re-implement the CONFIRMED/PROCESSING or `PAID_VERIFIED` gates.
+- Render, request, store or log any courier credential, and never send a credential to the server; never put a courier variable into a view, `@js()` payload or the Vite bundle.
+- Contact a courier or Pathao/Steadfast host from the browser; the browser talks only to the Laravel application (§4.8).
+- Hardcode courier names, codes or logos — including any storefront fallback label map; the admin UI uses the server's `name` (§4.9).
+- Decide whether a shipment may be created, retried or shipped. It shows buttons from `ShipmentView.allowedActions` (and `@can`) and displays the backend's refusal; it does not re-implement the CONFIRMED/PROCESSING or `PAID_VERIFIED` gates.
 - Compute or submit the COD amount, order amount or weight; compute or set any order, payment or shipment status; infer one status from another.
 - Build the tracking URL from the template in the browser — it displays the backend's `trackingUrl` only.
 - Show raw provider responses or stack traces; show `courier_requests` (not exposed and PII-adjacent).
 - Treat the retry as safe to repeat automatically; there is no automatic or background retry from the UI.
 - Couple shipment creation to the risk-check result (spec 16 is advisory).
 
-#### Existing code to reconcile
+#### Conversion note
 
-- `app/admin/(shell)/orders/[id]/page.tsx` (spec 13's in-progress page) already has a read-only shipment `<section>` (status, `courier`, `courierOrderId`, `lastError`) that `ShipmentSection` replaces; it still reads snake_case order fields and the route parameter is `[id]` where specs 13/14 use `[orderNumber]`. Spec 13 owns that page; the components above are written against `orderNumber`.
-- `lib/account.ts` `courierLabel()` hardcodes `PATHAO`/`STEADFAST`. Keep it as a storefront fallback only; admin code must not call it.
-- `lib/admin/nav.ts` has no Settings entries yet.
+The original Next.js page (`frontend/src/app/admin/(shell)/orders/[id]/page.tsx`) used an `[id]` route parameter and a read-only shipment block. The Laravel page uses `{orderNumber}` from the start (spec 13), and the shipment partial above replaces that block. The original storefront `courierLabel()` helper hardcoded `PATHAO`/`STEADFAST`; the Laravel admin views must not reintroduce such a map.
 
 #### Backend gaps (all resolved — see Contract additions and Gap resolutions)
 
-1. **Response projections are unspecified** for `GET /couriers`, `GET /orders/:orderNumber/shipment`, `POST` create/retry/change/mark-shipped, and `GET /courier-config`. This spec assumes the table columns above (camel-cased). The shapes should be pinned (and a `ShipmentView` type published) before building.
-2. **Request bodies are unspecified** for create and change-courier (assumed: the courier `code`) and for `PATCH /courier-config/:code` (assumed: `isEnabled`, `displayOrder`, `trackingUrlTemplate`, `config`).
+1. **Response projections are unspecified** for `GET /couriers`, `GET /orders/{orderNumber}/shipment`, `POST` create/retry/change/mark-shipped, and `GET /courier-config`. This spec assumes the table columns above (camel-cased). The shapes should be pinned (and a `ShipmentView` type published) before building.
+2. **Request bodies are unspecified** for create and change-courier (assumed: the courier `code`) and for `PATCH /courier-config/{code}` (assumed: `isEnabled`, `displayOrder`, `trackingUrlTemplate`, `config`).
 3. **The shipment payload carries `courier_code`, not the courier's display name.** `GET /couriers` (needed to resolve it) requires `courier.select`, which a `shipment.view`-only user may lack. Either include `courierName` in the shipment payload or the card falls back to showing the raw code.
 4. **No configured / not-configured field** exists for provider credentials, although the page is required to show that indicator "derived from the backend." The page omits the indicator until a boolean (never a value) is provided.
 5. **No "supports reference lookup" signal** exists per courier, so the frontend cannot tell when the duplicate-parcel warning is required (§4.11). Interim behaviour: show the warning on every retry. A `couriers` flag would let it be shown only when it applies.
@@ -434,27 +434,27 @@ None. Back-office pages fire no Meta events; spec 18's root `<PixelInit />` must
 
 | Gap | Decision |
 | --- | --- |
-| 1, 2 | Resolved by `CourierOption`, `ShipmentView`, `CreateShipmentRequest`, `CourierConfigView`, `UpdateCourierConfigRequest` above. The frontend types in `lib/admin/types.ts` mirror them exactly; the "assumed from table columns" wording no longer applies. |
+| 1, 2 | Resolved by `CourierOption`, `ShipmentView`, `CreateShipmentRequest`, `CourierConfigView`, `UpdateCourierConfigRequest` above, each produced by one PHP builder used for both the Blade render and the JSON responses. |
 | 3 | `ShipmentView.courierName` is joined server-side; the card shows it and never needs `GET /couriers`. |
 | 4 | `CourierConfigView.credentialsConfigured` drives a "Credentials: Configured / Not configured" text indicator (never a value) on each settings card. |
 | 5 | The retry confirmation dialog is shown **only** when `retryMayDuplicate` is true; otherwise Retry runs directly after a plain confirm-free click. This replaces the interim "warn on every retry". |
-| 6 | Buttons render from `ShipmentView.allowedActions` (intersected with `hasPermission` for UX). The "from shipment status + permission" fallback is removed; `ORDER_NOT_READY_FOR_SHIPMENT`/`PAYMENT_NOT_VERIFIED` remain handled for races. |
+| 6 | Buttons render from `ShipmentView.allowedActions` (intersected with `@can` for UX). The "from shipment status + permission" fallback is removed; `ORDER_NOT_READY_FOR_SHIPMENT`/`PAYMENT_NOT_VERIFIED` remain handled for races. |
 | 7 | The settings editor renders one typed input per `configSchema` entry (text or number) instead of free key/value rows; no entry exists for a secret. |
 | 8 | A collapsible "Courier call history" list (last 10, `Load more`) under the shipment card, visible with `shipment.view`. |
 
-**Conflicts decided.** (a) Admin route folder is `[orderNumber]` — the order page folder `app/admin/(shell)/orders/[id]` is renamed and `useParams().orderNumber` is passed to every child; the API and URLs already use the order number. (b) Courier list is data-driven; the `design` skill's fixed radios are superseded by §4.9. (c) The shipment section replaces the read-only slot in the spec 13 page; no modal is introduced.
+**Conflicts decided.** (a) The admin order route parameter is `{orderNumber}` (spec 13); the URLs already use the order number. (b) Courier list is data-driven; the `design` skill's fixed radios are superseded by §4.9. (c) The shipment section replaces the read-only block in the spec 13 page; no modal is introduced.
 
 ## Security requirements
 
 - **Courier credentials never reach the frontend** (§4.8, §5.5) — they are env-only, resolved inside adapters, never returned by any endpoint, never stored in a queryable table, and redacted from logs.
 - **All courier calls originate in the backend** (§4.8) — no frontend code contacts a provider.
-- **Outbound calls go through `safeFetch`** — HTTPS only, host allowlist built from the configured provider base URLs, private/loopback targets rejected, bounded timeout and response size (`security` §6).
+- **Outbound calls go through `SafeHttp`** — HTTPS only, host allowlist built from the configured provider base URLs, private/loopback targets rejected, bounded timeout and response size (`security` §6).
 - **No raw provider response crosses the adapter boundary** (§4.9), which is what keeps §4.16's "never a raw courier API response" achievable on the public tracking endpoint in spec 15.
 - **`courier.manage` and `courier.select` are checked independently** (§5.16) — a Manager with default permissions can ship but cannot reconfigure a provider.
 - **Failures never cascade** (§3.5, §4.11, §5.6, §5.21.5) — a courier error cannot reject a verified payment, cancel a confirmed order, or mark a shipment shipped. Spec 12's tables make this structural rather than conventional.
 - **No PII in the call-audit table** — only a request digest (`database` skill §4).
 - **Every shipment action is audited** with actor, courier, and outcome (§5.15 rule 10).
-- **All input validated** with `.strict()` schemas (§11.6); the courier code must exist in the registry.
+- **All input validated** with Form Requests that reject unknown fields (§11.6); the courier code must exist in the registry.
 
 ## Data integrity / idempotency
 
@@ -470,7 +470,7 @@ None. Back-office pages fire no Meta events; spec 18's root `<PixelInit />` must
 
 ## Acceptance criteria
 
-1. `GET /api/admin/couriers` returns Pathao and Steadfast from the registry; inserting a third enabled row makes it selectable with **no code change and no migration**.
+1. `GET /admin/couriers` returns Pathao and Steadfast from the registry; inserting a third enabled row makes it selectable with **no code change and no migration**.
 2. `POST /orders/:n/shipment` for a `CONFIRMED` COD order transitions the shipment `NOT_CREATED → CREATING → CREATED` and stores `courier_order_id` and `cod_amount = orders.total_amount`.
 3. For a bKash order with `payment_status = 'PENDING_VERIFICATION'`, creation returns `409 PAYMENT_NOT_VERIFIED`; after verification and confirmation it succeeds and sends `codAmount: 0` (§4.3).
 4. With a coupon applied, the `orderAmount` and `codAmount` sent to the adapter equal the **discounted** `total_amount`, not the pre-discount subtotal (§4.2, §8.16b).
@@ -485,11 +485,11 @@ None. Back-office pages fire no Meta events; spec 18's root `<PixelInit />` must
 13. Successful creation advances a `CONFIRMED` order to `PROCESSING`, and the order stays `PROCESSING` through later shipment states (§5.21.4).
 14. Cancelling an order whose shipment is `CREATED` calls the courier's cancel; on success the order cancels, on failure it returns `409 COURIER_CANCELLATION_FAILED` and the order is unchanged (§5.21.7).
 15. A courier with `supports_cancel = false` blocks such a cancellation with a clear reason.
-16. `grep -ri "PATHAO_CLIENT_SECRET\|STEADFAST_API_KEY" frontend/` returns nothing; no API response contains a credential.
+16. `grep -ri "PATHAO_CLIENT_SECRET\|STEADFAST_API_KEY" resources/ public/build/` returns nothing; no API response contains a credential.
 17. The adapter's normalized output contains only `shipment_status` enum values; a raw provider status string never appears in any response or stored status column.
 18. An unrecognized provider status is logged and ignored rather than mapped to a guess.
 19. `courier_requests` records every call with operation, outcome, and duration, and contains no customer name, phone, or address.
-20. A Manager with default permissions can create a shipment and select a courier, but `PATCH /courier-config/:code` returns 403 until `courier.manage` is granted (§5.16).
+20. A Manager with default permissions can create a shipment and select a courier, but `PATCH /admin/courier-config/{code}` returns 403 until `courier.manage` is granted (§5.16).
 21. `orders.order_number` and `shipments.courier_order_id` are never equal by construction, and no code path assigns one from the other (§4.15).
 22. The courier selection list in the admin UI is rendered from the API, with no hardcoded courier name in the component (§4.9).
 23. At 375px the shipment section renders with 48px courier rows and a full-width 48px action button.

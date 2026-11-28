@@ -8,10 +8,10 @@ After this slice an Admin/Manager reviewing a confirmed order can explicitly tri
 
 - `09-fraud-risk-check.md` §7.1 — check the customer's delivery history through a courier fraud/risk-check service before a shipment is created, and surface the result so the Admin/Manager can decide; this is **a risk indicator based on courier delivery history, not proof of fraud** — the system must never label a customer a criminal or definitively call them a "fraudster."
 - `09-fraud-risk-check.md` §7.2 — the workflow; the check must happen **before** courier shipment creation and must **never run automatically without an Admin/Manager-initiated action**; the external call is triggered explicitly, not on every page load; the action is enabled only when `orderStatus` is `CONFIRMED` or `PROCESSING`, and **the backend must enforce this status check server-side**, rejecting a request outside that range.
-- `09-fraud-risk-check.md` §7.3 — called only from the Express backend, never from the Next.js frontend; a dedicated `customerRiskService` module kept separate from the courier shipment service; **the exact endpoint, authentication, request format, and response schema must be taken from the current official BD Courier API documentation at implementation time — never guessed**.
+- `09-fraud-risk-check.md` §7.3 — called only from the Laravel application on the server, never from the browser; a dedicated `CustomerRiskService` class kept separate from the courier shipment service; **the exact endpoint, authentication, request format, and response schema must be taken from the current official BD Courier API documentation at implementation time — never guessed**.
 - `09-fraud-risk-check.md` §7.4 — credentials in environment variables (e.g. `BD_COURIER_API_KEY`, `BD_COURIER_BASE_URL`), never hard-coded, never exposed to the browser or the Next.js client bundle.
 - `09-fraud-risk-check.md` §7.5 — the displayable fields; **the system must not invent fields the API does not return**.
-- `09-fraud-risk-check.md` §7.6 — the external API is not called every time an order page is opened; the latest result is stored in PostgreSQL and reused; a fresh check is manually triggerable, subject to the §2.5 rate-limiting approach; **the cache key is `customer_id` (the phone-number-keyed customer record), not `order_id`**; `order_id` records provenance only; a new row is inserted only on an explicit fresh check; this works identically for guest orders; the `customer_risk_checks` table and its columns.
+- `09-fraud-risk-check.md` §7.6 — the external API is not called every time an order page is opened; the latest result is stored in MySQL and reused; a fresh check is manually triggerable, subject to the §2.5 rate-limiting approach; **the cache key is `customer_id` (the phone-number-keyed customer record), not `order_id`**; `order_id` records provenance only; a new row is inserted only on an explicit fresh check; this works identically for guest orders; the `customer_risk_checks` table and its columns.
 - `09-fraud-risk-check.md` §7.7 — the Customer Risk section layout and the five risk-level labels: `LOW RISK`, `MEDIUM RISK`, `HIGH RISK`, `UNKNOWN`, `CHECK FAILED`.
 - `09-fraud-risk-check.md` §7.8 — error handling: an unavailable or timed-out API does not block or cancel the order and shows "Risk check unavailable — please try again"; no history for the phone shows "No courier history found" and **must not auto-classify the customer as high-risk**; the raw response is not exposed to the frontend beyond §7.5's displayable fields.
 - `09-fraud-risk-check.md` §7.9 — credentials in env only; never send passwords, OTPs, tokens, or unrelated customer information to the provider; phone numbers validated and normalized to the format the API expects; only authorized Admin/Manager users may trigger or view, enforced on the backend; risk-check actions are logged/audited.
@@ -24,9 +24,9 @@ After this slice an Admin/Manager reviewing a confirmed order can explicitly tri
 ## Depends on
 
 - **01** — API conventions, errors, validation.
-- **02** — `customers` (phone-keyed), `audit_logs`, `withTransaction`.
-- **03** — `requireAuth('admin')`, `requirePermission`.
-- **04** — `riskCheck` limiter, `safeFetch`.
+- **02** — `customers` (phone-keyed), `audit_logs`, `DB::transaction()`.
+- **03** — `auth:admin`, permission gates (`can:`).
+- **04** — `risk-check` limiter, `SafeHttp`.
 - **11** — `orders`.
 - **13** — the admin order detail page and its Customer Risk slot.
 - **14** — nothing is called; this slice precedes shipment creation in the workflow but is not coupled to it.
@@ -50,7 +50,7 @@ After this slice an Admin/Manager reviewing a confirmed order can explicitly tri
 
 ## Database changes
 
-Migration file: `backend/migrations/0016_customer_risk_checks.sql`
+Migration file: `database/migrations/2026_12_01_001400_create_customer_risk_checks_table.php`
 
 ### `customer_risk_checks` (§7.6)
 
@@ -58,62 +58,63 @@ The column list is §7.6's, with types and nullability added, using `snake_case`
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `customer_id` | `uuid` | NOT NULL | — | FK → `customers(id)` ON DELETE CASCADE — **the cache key** (§7.6) |
-| `order_id` | `uuid` | NULL | — | FK → `orders(id)` ON DELETE SET NULL — **provenance only**, never a cache partition (§7.6) |
-| `phone_number` | `text` | NOT NULL | — | Normalized at check time |
-| `provider` | `text` | NOT NULL | — | e.g. `BD_COURIER` |
-| `risk_score` | `numeric(6,2)` | NULL | — | Only if the provider returns one (§7.5) |
-| `risk_level` | `risk_level` | NOT NULL | — | See enum below |
-| `total_orders` | `integer` | NULL | — | Only if returned |
-| `successful_orders` | `integer` | NULL | — | Only if returned |
-| `returned_orders` | `integer` | NULL | — | Only if returned |
-| `raw_result` | `jsonb` | NULL | — | The provider's raw response, for audit (§7.6) |
-| `checked_at` | `timestamptz` | NOT NULL | `now()` | |
-| `checked_by` | `uuid` | NULL | — | FK → `users(id)` — the triggering Admin/Manager |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `customer_id` | `char(36)` | NOT NULL | — | FK → `customers(id)` ON DELETE CASCADE — **the cache key** (§7.6) |
+| `order_id` | `char(36)` | NULL | — | FK → `orders(id)` ON DELETE SET NULL — **provenance only**, never a cache partition (§7.6) |
+| `phone_number` | `varchar(255)` | NOT NULL | — | Normalized at check time |
+| `provider` | `varchar(255)` | NOT NULL | — | e.g. `BD_COURIER` |
+| `risk_score` | `decimal(6,2)` | NULL | — | Only if the provider returns one (§7.5) |
+| `risk_level` | `varchar(32)` | NOT NULL | — | See enum below |
+| `total_orders` | `int` | NULL | — | Only if returned |
+| `successful_orders` | `int` | NULL | — | Only if returned |
+| `returned_orders` | `int` | NULL | — | Only if returned |
+| `raw_result` | `json` | NULL | — | The provider's raw response, for audit (§7.6) |
+| `checked_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
+| `checked_by` | `char(36)` | NULL | — | FK → `users(id)` — the triggering Admin/Manager |
 
-```sql
-CREATE TYPE risk_level AS ENUM ('LOW','MEDIUM','HIGH','UNKNOWN','CHECK_FAILED');
-```
+`risk_level` is `varchar(32)` with `CHECK (risk_level IN ('LOW','MEDIUM','HIGH','UNKNOWN','CHECK_FAILED'))` and the `App\Enums\RiskLevel` backed enum (MySQL has no named enum types).
 
 The five values are §7.7's five labels. `UNKNOWN` is what a "no courier history found" result stores — §7.8 is explicit that absence of history "must not be automatically classified as high-risk," so `UNKNOWN` exists precisely so that case has somewhere honest to land.
 
 - Index `(customer_id, checked_at DESC)` — the lookup for "the most recent row for this customer across all of their orders" (§7.6).
 - Every count column is nullable because §7.5 says the displayed fields "depend on what the actual API response provides" and the system "must not invent fields the API does not return." A provider that returns only a risk level stores nulls rather than zeros, which would be a fabricated statistic.
 
-**`raw_result` is never selected by a general-purpose read.** Per §7.6 and the `database` skill §4, the repository exposes two functions — one returning the displayable projection (which does not select `raw_result` at all) and a separate audit-only reader. There is no `SELECT *` path that could carry it into a response by accident.
+**`raw_result` is never selected by a general-purpose read.** Per §7.6 and the `database` skill §4, `CustomerRiskService` exposes two read methods — one returning the displayable projection (which does not select `raw_result` at all) and a separate audit-only reader. There is no `SELECT *` path that could carry it into a response by accident.
 
 ## Backend work
 
 ### Module placement (§7.3)
 
 ```text
-backend/src/services/
-  courier/          (existing shipment integration — spec 14)
-  fraud/
-    customerRiskService.ts
-    providers/
-      bdCourierProvider.ts
-      types.ts
+app/Services/
+  Courier/          (existing shipment integration — spec 14)
+  Fraud/
+    CustomerRiskService.php
+    Providers/
+      BdCourierProvider.php
+      RiskCheckProvider.php   (interface)
+      RiskCheckResult.php     (DTO)
 ```
 
 §7.3 specifies this layout and says to follow the codebase's existing services structure if one exists — spec 14 established `services/courier/`, so `services/fraud/` sits alongside it, not inside it. The two never import each other: the risk check is a review step, not part of shipment creation.
 
 ### The provider adapter
 
-```ts
-export type RiskCheckResult = {
-  riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
-  riskScore: number | null;
-  totalOrders: number | null;
-  successfulOrders: number | null;
-  returnedOrders: number | null;
-  raw: unknown;                 // stored, never returned to the frontend
-};
+```php
+final readonly class RiskCheckResult {
+    public function __construct(
+        public RiskLevel $riskLevel,          // LOW | MEDIUM | HIGH | UNKNOWN
+        public ?string $riskScore,            // decimal string or null
+        public ?int $totalOrders,
+        public ?int $successfulOrders,
+        public ?int $returnedOrders,
+        public array $raw,                    // stored, never returned to the browser
+    ) {}
+}
 
-export interface RiskCheckProvider {
-  readonly key: string;
-  check(normalizedPhone: string): Promise<RiskCheckResult>;
+interface RiskCheckProvider {
+    public function key(): string;
+    public function check(string $normalizedPhone): RiskCheckResult;
 }
 ```
 
@@ -126,22 +127,24 @@ Mapping rules the adapter must honour:
 - A provider risk band maps to `LOW`/`MEDIUM`/`HIGH` only where the documentation defines the band; an unrecognized value maps to `UNKNOWN` and is logged, rather than guessed.
 - Delivery success rate is **computed for display** as `successfulOrders / totalOrders` only when both are present; it is not stored, because §7.6's column list does not include it and a derived value would drift from its inputs.
 
-All calls go through `safeFetch` (spec 04) with a bounded timeout, HTTPS only, and the provider host allowlisted from `BD_COURIER_BASE_URL`.
+All calls go through `SafeHttp` (spec 04) with a bounded `timeout()`, HTTPS only, and the provider host allowlisted from `BD_COURIER_BASE_URL`.
 
 ### Routes
 
 | Method | Path | Auth | Permission | Limiter |
 | --- | --- | --- | --- | --- |
-| `GET` | `/api/admin/orders/:orderNumber/risk-check` | admin | `customer.risk.check` | `authenticatedCeiling` |
-| `POST` | `/api/admin/orders/:orderNumber/risk-check` | admin | `customer.risk.check` | `riskCheck` |
+| `GET` | `/admin/orders/{orderNumber}/risk-check` | admin | `customer.risk.check` | `auth-ceiling` |
+| `POST` | `/admin/orders/{orderNumber}/risk-check` | admin | `customer.risk.check` | `risk-check` |
 
 `GET` returns the cached result and **never calls the provider** — §7.6: "The external API is not called every time an order page is opened." `POST` is the explicit, Admin/Manager-initiated fresh check §7.2 requires.
 
 Both use the existing `Customer Risk Check` permission row (Yes/Yes per §5.18), introducing no separate authorization system (§7.10).
 
-### Types
+### Response shape
 
-```ts
+(field: type notation for the JSON returned to the Alpine.js section; built by one PHP method)
+
+```text
 type RiskCheckResponse = {
   available: boolean;
   phoneNumber: string;                 // the customer's own number, shown in the panel (§7.7)
@@ -175,9 +178,9 @@ Because the cache is phone-keyed and a guest customer reference is a phone-keyed
 Server-side gate first, then the call:
 
 1. Load the order. **Reject with `409 RISK_CHECK_NOT_ALLOWED` unless `order_status` is `CONFIRMED` or `PROCESSING`** — §7.2 requires this be enforced server-side, "not only hide the control in the UI," and a request against an order in `PENDING_CONFIRMATION`, `COD_VERIFICATION_PENDING`, `CANCELLED`, `DELIVERED`, or `RETURNED` must be rejected.
-2. Apply `rateLimit('riskCheck')`, keyed per **customer** (§7.6: "applied here to limit how often a fresh check can be triggered for the same customer") and per actor, using the §2.5 approach.
+2. Apply `throttle:risk-check`, keyed per **customer** (§7.6: "applied here to limit how often a fresh check can be triggered for the same customer") and per actor, using the §2.5 approach.
 3. Normalize and validate the phone to the format the provider expects (§7.9). An invalid number fails before any outbound call.
-4. Call the provider through `safeFetch`.
+4. Call the provider through `SafeHttp`, **after** the eligibility read and outside any database transaction; the result row is written afterwards in a short transaction.
 5. **Success** → insert a new `customer_risk_checks` row with the mapped fields, `raw_result`, `order_id` as provenance, and `checked_by`. §7.6: a new row is inserted only on an explicit fresh check.
 6. **Failure or timeout** → insert a row with `risk_level: 'CHECK_FAILED'` and the error in `raw_result`, and return `message: "Risk check unavailable — please try again."` **The order is not blocked, held, or cancelled** (§7.8). Recording the failure keeps the audit trail honest about what was attempted; the panel shows the failure rather than a stale success.
 7. **No history** → `risk_level: 'UNKNOWN'` with `message: "No courier history found."` — never `HIGH` (§7.8).
@@ -200,7 +203,7 @@ Only ever sent to the provider: the normalized phone number. Never a password, O
 
 `RiskCheckResponse` gains one field and four rules are fixed:
 
-```ts
+```text
 type RiskCheckResponse = {
   /* …all existing fields… */
   triggerBlockedReason: string | null;   // non-null exactly when canTriggerFreshCheck is false,
@@ -214,7 +217,7 @@ type RiskCheckResponse = {
 
 ## Frontend work
 
-The **Customer Risk** section on `/admin/orders/[orderNumber]` (spec 13's slot), rendered per §7.7:
+The **Customer Risk** section on `/admin/orders/{orderNumber}` (spec 13's slot), rendered per §7.7:
 
 ```text
 Customer Risk
@@ -251,7 +254,7 @@ The bullets and layout sketch above stay as the behavioural summary. This sectio
 
 | Surface | Route | Who | Backend 403 |
 | --- | --- | --- | --- |
-| Customer Risk section | slot inside `/admin/orders/[orderNumber]` (spec 13's page; today `app/admin/(shell)/orders/[id]/page.tsx`) | Admin session **and** `customer.risk.check` (Admin and Manager both default to Yes, §5.18). Without the permission the section is not rendered at all (`useAdminSession().hasPermission('customer.risk.check')`, `lib/admin/session.tsx`). | A `403` from `GET` replaces the card body with "You do not have permission to view customer risk."; a `403` from `POST` shows that message inline and removes the button. Neither redirects, and the order page above and below is unaffected. |
+| Customer Risk section | the `@include('admin.orders.partials.customer-risk')` slot inside `/admin/orders/{orderNumber}` (spec 13's Blade page) | Admin session **and** `customer.risk.check` (Admin and Manager both default to Yes, §5.18). Without the permission the section is not rendered at all (`@can('customer.risk.check')`). | A `403` from `GET` replaces the section body with "You do not have permission to view customer risk."; the rest of the order page stays usable. |
 
 There is no standalone page. The section never appears on the order list, dashboard or any customer-facing page.
 
@@ -259,19 +262,19 @@ There is no standalone page. The section never appears on the order list, dashbo
 
 | Component | File | Props | Reuses |
 | --- | --- | --- | --- |
-| `CustomerRiskSection` | `components/admin/orders/CustomerRiskSection.tsx` (exists; rebuild to this contract) | `orderNumber: string`, `canCheck: boolean` | `apiGet`/`apiPost` + `ApiClientError` (`lib/apiClient.ts`), `Button` (`components/admin/Button.tsx`), `formatDate` (`lib/account.ts`) |
-| `RiskLevelBadge` | `components/admin/orders/RiskLevelBadge.tsx` (exists; adjust) | `riskLevel: 'LOW' \| 'MEDIUM' \| 'HIGH' \| 'UNKNOWN' \| 'CHECK_FAILED'` | — |
+| Customer Risk section | `resources/views/admin/orders/partials/customer-risk.blade.php` + `resources/js/admin/customer-risk.js` (Alpine.js `x-data="customerRisk(orderNumber)"`) | `orderNumber` | `resources/js/api.js`, `<x-admin.button>`, date helper |
+| Risk level badge | `resources/views/components/admin/risk-level-badge.blade.php` | `riskLevel: LOW \| MEDIUM \| HIGH \| UNKNOWN \| CHECK_FAILED` | — |
 
-The component takes **`orderNumber` only** — not the internal order id, and not the order status. Whether the check is allowed comes from the response's `canTriggerFreshCheck`, so the frontend does not re-implement the `CONFIRMED`/`PROCESSING` rule (it is currently duplicated in the component as `['CONFIRMED','PROCESSING'].includes(orderStatus)`; remove it). The section is always rendered for a permitted user, including for orders outside the allowed statuses, where it shows the cached result and a disabled button.
+The component takes **`orderNumber` only** — not the internal order id, and not the order status. Whether the check is allowed comes from the response's `canTriggerFreshCheck`, so the frontend does not re-implement the `CONFIRMED`/`PROCESSING` rule (the original Next.js component duplicated it as `['CONFIRMED','PROCESSING'].includes(orderStatus)`; the Blade version must not). The section is always rendered for a permitted user, including for orders outside the allowed statuses, where it shows the cached result and a disabled button.
 
-`RiskCheckResponse` is mirrored in `lib/admin/types.ts` exactly as defined above (`available`, `phoneNumber`, `riskLevel`, `riskScore`, `totalOrders`, `successfulOrders`, `returnedOrders`, `successRatePercent`, `checkedAt`, `checkedByUserIdentifier`, `canTriggerFreshCheck`, `message`). It has no `raw`/provider field, and the component must not add one.
+`RiskCheckResponse` is built by one PHP method and used exactly as defined above (`available`, `phoneNumber`, `riskLevel`, `riskScore`, `totalOrders`, `successfulOrders`, `returnedOrders`, `successRatePercent`, `checkedAt`, `checkedByUserIdentifier`, `canTriggerFreshCheck`, `message`). It has no `raw`/provider field, and the component must not add one.
 
 #### Data: endpoint → fields shown
 
 | Action | Endpoint | Fields rendered |
 | --- | --- | --- |
-| Load on mount | `GET /api/admin/orders/:orderNumber/risk-check` (never calls the provider) | all fields below |
-| "Check Customer Risk" | `POST /api/admin/orders/:orderNumber/risk-check` (no body) | same `RiskCheckResponse`; replaces the displayed state |
+| Load on mount (Alpine.js `init`) | `GET /admin/orders/{orderNumber}/risk-check` (never calls the provider) | all fields below |
+| "Check Customer Risk" | `POST /admin/orders/{orderNumber}/risk-check` (no body) | same `RiskCheckResponse`; replaces the displayed state |
 
 | Display row | Source field | Rule |
 | --- | --- | --- |
@@ -332,9 +335,9 @@ None. Spec 18's taxonomy is closed, and this is a back-office view.
 - Render, log or store anything beyond the `RiskCheckResponse` fields; expose the section to a user without the permission.
 - Appear in any customer-facing component (guest lookup, Track Order, account pages).
 
-#### Existing code to reconcile
+#### Conversion note
 
-`components/admin/orders/CustomerRiskSection.tsx` currently: calls only `POST` (no on-load `GET`); posts `{ forceRefresh }`; expects a `{ success, data }` wrapper (the shared client already unwraps `{ data }`); takes `orderId`/`orderStatus`; hides the whole section outside `CONFIRMED`/`PROCESSING`; prints "—" for nulls; reads `successRate` rather than `successRatePercent`; has no 403/429/503 handling; and `RiskLevelBadge.tsx` uses off-palette classes. The Quick Start block below lists the file under `frontend/.../components/CustomerRiskSection.tsx`; the real path is `frontend/src/components/admin/orders/CustomerRiskSection.tsx`.
+The original Next.js `CustomerRiskSection.tsx` (reference only; the Blade section must not repeat these): calls only `POST` (no on-load `GET`); posts `{ forceRefresh }`; expects a `{ success, data }` wrapper (the shared client already unwraps `{ data }`); takes `orderId`/`orderStatus`; hides the whole section outside `CONFIRMED`/`PROCESSING`; prints "—" for nulls; reads `successRate` rather than `successRatePercent`; has no 403/429/503 handling; and `RiskLevelBadge.tsx` uses off-palette classes. The Quick Start block below lists the file under `frontend/.../components/CustomerRiskSection.tsx`; the real path is `frontend/src/components/admin/orders/CustomerRiskSection.tsx`.
 
 #### Backend gaps (all resolved — see Contract additions and Gap resolutions)
 
@@ -364,7 +367,7 @@ The rebuild items under **Existing code to reconcile** are build tasks, not open
 - **`raw_result` never reaches the frontend** (§7.6, §7.8) — the response type has no field for it and the display projection does not select the column.
 - **Risk data never reaches a customer** — §2.9.6 and §4.16 forbid it in guest lookup and Track Order; specs 07, 09, and 15 already exclude it. No customer-facing projection in the system contains a risk field.
 - **Rate limiting** (§7.6, §11.3) — fresh checks limited per customer using the §2.5 approach, bounding both cost and the provider's exposure to the platform.
-- **SSRF-guarded outbound calls** through `safeFetch` (`security` §6).
+- **SSRF-guarded outbound calls** through `SafeHttp` (`security` §6).
 - **Audit** (§7.9) — who ran a check, when, for which order and customer.
 - **No automated adverse action** (§7.8, §7.11) — a result never blocks, holds, cancels, or flags an order automatically; every consequence is a human decision.
 
@@ -391,7 +394,7 @@ The rebuild items under **Existing code to reconcile** are build tasks, not open
 10. A provider response omitting `total_orders` stores `NULL`, and the UI omits the field rather than showing `0` (§7.5).
 11. No API response in this slice contains `raw_result` or any provider-specific key (asserted against the serialized payload) (§7.6, §7.8).
 12. A user without `customer.risk.check` gets 403 on both endpoints (§7.10).
-13. `grep -ri "BD_COURIER" frontend/` returns nothing; no response or log line contains the API key (§7.4).
+13. `grep -ri "BD_COURIER" resources/ public/build/` returns nothing; no response, view or log line contains the API key (§7.4).
 14. The only outbound payload field is the normalized phone number — asserted against the captured request (§7.9).
 15. Every check appends an `audit_logs` row with actor, order, and customer (§7.9).
 16. The Customer Risk panel contains none of the words "fraud," "fraudster," "criminal," or "blacklist" (§7.1).
@@ -424,193 +427,80 @@ Per the `test` skill §4, which names risk-check caching and failure handling as
 
 ### What's in Spec 16
 
-✅ **Implemented**
-- `customer_risk_checks` table with migration (0016)
-- `customerRiskService` — dedicated fraud module (no coupling to shipment service)
-- Provider adapter for BD Courier fraud/risk-check API
-- `GET` endpoint — returns cached result (no external calls on page load)
-- `POST` endpoint — explicit fresh check, triggerable by Admin/Manager only
-- Customer Risk section on admin order detail page
-- Rate limiting per customer (fresh checks only)
-- Audit logging for all checks
-
-**Key principle:** The risk check is a **review step** — it advises but never blocks, cancels, or holds an order.
+- `customer_risk_checks` table (Laravel migration; MySQL types per spec 23 §4)
+- `App\Services\Fraud\CustomerRiskService` (cache lookup, provider call, failure handling) and `App\Services\Fraud\Providers\BdCourierProvider`
+- `GET`/`POST /admin/orders/{orderNumber}/risk-check` (JSON for the Alpine.js section)
+- The Customer Risk section partial on the admin order page
+- Pest suite in `tests/spec-16-risk-check/`
 
 ### Running the Code
 
-**Backend Setup**
 ```bash
-npm run migrate              # Apply schema changes
-npm run test:spec16          # Run test suite
-npm run dev                  # Start Express server
-```
-
-**Configuration**
-```bash
-# Set in .env:
-BD_COURIER_API_KEY=<your-key>
-BD_COURIER_BASE_URL=https://api.bdcourier.com
-```
-
-**Frontend Setup**
-```bash
-npm run dev                  # Start Next.js dev server
-# Visit /admin/orders/<order-id> to see Customer Risk section
+php artisan migrate                        # Apply schema changes
+php artisan test --testsuite=spec16        # Run the risk-check tests (provider faked with Http::fake())
+npm run dev                                # Local Vite build (development only)
+php artisan serve                          # Local PHP server; open /admin/orders/{orderNumber}
 ```
 
 ### Testing Checklist
 
-- [ ] Opening order detail page issues **zero** provider calls
-- [ ] `POST /api/admin/orders/{id}/risk-check` on CONFIRMED order calls provider once
-- [ ] `POST` on PENDING_CONFIRMATION/CANCELLED/DELIVERED returns 409
-- [ ] `POST` on PROCESSING order succeeds
-- [ ] Second order for same customer shows cached result (no provider call)
-- [ ] Guest order risk check works identically to registered customer
-- [ ] Rate limit: 3 checks per customer per 15 minutes → 4th returns 429
-- [ ] Provider timeout stores CHECK_FAILED, shows message, order unaffected
-- [ ] No history response stores UNKNOWN (not HIGH)
-- [ ] Missing provider fields store NULL (not 0 or placeholder)
-- [ ] `raw_result` never in response payload (asserted by key-set check)
-- [ ] Only normalized phone number sent to provider
-- [ ] User without `customer.risk.check` permission gets 403
-- [ ] Audit log records who, when, order, customer
-- [ ] No order/payment/shipment status changes
+- [ ] `POST /admin/orders/{orderNumber}/risk-check` on a CONFIRMED order calls the provider once
+- [ ] A second `POST` within the window returns 429 for the same customer, with no provider call
+- [ ] `GET` never calls the provider and returns the latest cached row for the customer (any order)
+- [ ] `POST` on PENDING_CONFIRMATION / CANCELLED / DELIVERED orders returns 409 and stores nothing
+- [ ] Provider timeout → `CHECK_FAILED` row, friendly message, order page still loads
+- [ ] No-history response → `UNKNOWN`, never "safe"
+- [ ] Guest and registered orders behave identically (phone-keyed customer)
+- [ ] `raw_result` never appears in any JSON response, view or log line
+- [ ] A user without `customer.risk.check` gets 403 and the section is not rendered
 
-### API Endpoints
+### Routes
 
-#### GET /api/admin/orders/{orderNumber}/risk-check
-Returns **cached** result from most recent check for this customer (across all orders).
+| Method | Path | Permission | Limiter | Notes |
+| --- | --- | --- | --- | --- |
+| `GET` | `/admin/orders/{orderNumber}/risk-check` | `customer.risk.check` | `auth-ceiling` | Cache only; returns `RiskCheckResponse` |
+| `POST` | `/admin/orders/{orderNumber}/risk-check` | `customer.risk.check` | `risk-check` (per customer + actor) | Fresh check; no body; returns `RiskCheckResponse` |
 
-**Response (Success)**
-```json
-{
-  "available": true,
-  "phoneNumber": "01912345678",
-  "riskLevel": "LOW",
-  "riskScore": 88,
-  "totalOrders": 25,
-  "successfulOrders": 22,
-  "returnedOrders": 3,
-  "successRatePercent": 88,
-  "checkedAt": "2026-09-25T10:30:00Z",
-  "checkedByUserIdentifier": "admin@frabrilike.com",
-  "canTriggerFreshCheck": true,
-  "message": null
-}
-```
-
-**Response (No Cache)**
-```json
-{
-  "available": false,
-  "riskLevel": "UNKNOWN",
-  "checkedAt": null,
-  "canTriggerFreshCheck": true,
-  "message": "No risk check has been run for this customer yet."
-}
-```
-
-#### POST /api/admin/orders/{orderNumber}/risk-check
-Triggers fresh check from provider. **Requires** order in CONFIRMED or PROCESSING status.
-
-**Request** — no body. (There is no `forceRefresh`: `POST` is always an explicit fresh check; `GET` is the cache read.)
-
-**Response (Success)**
-Same structure as GET, with fresh data.
-
-**Response (API Unavailable)**
-```json
-{
-  "available": true,
-  "riskLevel": "CHECK_FAILED",
-  "checkedAt": "2026-09-25T10:31:00Z",
-  "message": "Risk check unavailable — please try again.",
-  "canTriggerFreshCheck": true
-}
-```
-
-**Response (No History)**
-```json
-{
-  "available": true,
-  "riskLevel": "UNKNOWN",
-  "checkedAt": "2026-09-25T10:32:00Z",
-  "message": "No courier history found.",
-  "canTriggerFreshCheck": true
-}
-```
-
-### Error Responses
-
-| Status | Code | Scenario |
-|--------|------|----------|
-| 409 | `RISK_CHECK_NOT_ALLOWED` | Order not in CONFIRMED/PROCESSING |
-| 403 | `FORBIDDEN` | Missing `customer.risk.check` permission |
-| 429 | `RATE_LIMITED` | Exceeded 3 fresh checks per customer, or 3 per admin, per 15 min (no per-IP counter, so staff behind one IP are not pooled) |
-| 422 | `INVALID_PHONE_NUMBER` | Phone on customer record invalid |
-| 503 | `RISK_PROVIDER_UNCONFIGURED` | Missing env vars |
+Both answer `{ "data": RiskCheckResponse }` (spec 01 envelope). Error codes are as in **Error cases** above (`ORDER_NOT_ELIGIBLE` 409, `RATE_LIMITED` 429, `RISK_PROVIDER_UNCONFIGURED` 503, `INVALID_PHONE` 422).
 
 ### Schema Reference
 
-**`customer_risk_checks` table**
-- `id` (uuid, PK)
-- `customer_id` (uuid, FK) — **the cache key** (not order_id)
-- `order_id` (uuid, FK, nullable) — provenance only
-- `phone_number` (text) — normalized format
-- `provider` (text) — e.g. 'BD_COURIER'
-- `risk_score` (numeric, nullable) — only if returned by provider
-- `risk_level` ('LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN' | 'CHECK_FAILED')
-- `total_orders` (int, nullable) — only if returned
-- `successful_orders` (int, nullable)
-- `returned_orders` (int, nullable)
-- `raw_result` (jsonb, nullable) — provider response (audit only, never in API)
-- `checked_at` (timestamptz)
-- `checked_by` (uuid, nullable) — triggering user
-
-**Index:** `(customer_id, checked_at DESC)` — for "latest check across all orders"
+`customer_risk_checks`: `id` char(36) PK, `customer_id` char(36) FK (cascade), `order_id` char(36) nullable FK (set null), `phone_number` varchar(20), `provider` varchar(32), `risk_score` decimal(6,2) nullable, `risk_level` varchar(32) (`CHECK IN ('LOW','MEDIUM','HIGH','UNKNOWN','CHECK_FAILED')`), `total_orders` / `successful_orders` / `returned_orders` int nullable, `raw_result` json nullable (audit only, never returned), `checked_at` datetime(6), `checked_by` char(36) nullable FK → users. Index `(customer_id, checked_at DESC)`.
 
 ### Key Files
 
 ```
-backend/
-├── migrations/0016_customer_risk_checks.sql
-├── src/services/fraud/
-│   ├── customerRiskService.ts        (fetch, cache lookup, error handling)
-│   ├── providers/
-│   │   ├── bdCourierProvider.ts      (API adapter)
-│   │   └── types.ts                  (RiskCheckResult, RiskCheckProvider)
-│   └── providers/registry.ts         (provider selection + test seam; per-customer limiter is inline in customerRiskService.ts)
-├── src/controllers/admin/
-│   └── orders.controller.ts          (checkCustomerRiskController)
-├── src/routes/admin/
-│   └── orders.routes.ts              (GET/POST endpoints)
-├── src/validation/
-│   └── orders.validation.ts          (checkCustomerRiskSchema)
+laravel/
+├── database/migrations/2026_12_01_001400_create_customer_risk_checks_table.php
+├── app/Services/Fraud/
+│   ├── CustomerRiskService.php          (cache lookup, fresh check, error handling)
+│   └── Providers/
+│       ├── RiskCheckProvider.php        (interface)
+│       ├── BdCourierProvider.php        (API adapter, SafeHttp)
+│       └── RiskCheckResult.php          (DTO)
+├── app/Http/Controllers/Admin/RiskCheckController.php
+├── resources/views/admin/orders/partials/customer-risk.blade.php
+├── resources/js/admin/customer-risk.js  (Alpine.js component)
 └── tests/spec-16-risk-check/
-    ├── customer-risk-service.test.ts (caching, provider calls)
-    ├── status-gate.test.ts           (CONFIRMED/PROCESSING enforcement)
-    ├── rate-limiting.test.ts         (3 per 15 min per customer)
-    ├── failure-handling.test.ts      (timeout, no history, CHECK_FAILED)
-    ├── guest-parity.test.ts          (guest vs registered identical)
-    ├── permissions.test.ts           (customer.risk.check enforcement)
-    ├── audit-logging.test.ts         (action logged with actor/order/customer)
-    └── security.test.ts              (raw_result not leaked, outbound minimality)
-
-frontend/
-└── app/admin/orders/[orderNumber]/
-    └── components/
-        └── CustomerRiskSection.tsx   (Panel with Check Risk button)
+    ├── CustomerRiskServiceTest.php      (caching, provider calls)
+    ├── StatusGateTest.php               (CONFIRMED/PROCESSING enforcement)
+    ├── RateLimitingTest.php             (3 per 15 min per customer)
+    ├── FailureHandlingTest.php          (timeout, no history, CHECK_FAILED)
+    ├── GuestParityTest.php              (guest vs registered identical)
+    ├── PermissionsTest.php              (customer.risk.check enforcement)
+    ├── AuditLoggingTest.php             (action logged with actor/order/customer)
+    └── SecurityTest.php                 (raw_result not leaked, outbound minimality)
 ```
 
 ### Environment Variables
 
-Required for functioning checks:
+Required for functioning checks (read through `config('services.bd_courier.*')`):
 ```bash
 BD_COURIER_API_KEY=<key>
 BD_COURIER_BASE_URL=https://api.bdcourier.com
 ```
 
-Without `BD_COURIER_API_KEY`, `POST` returns `503 RISK_PROVIDER_UNCONFIGURED` ("Risk check is not configured.") and `GET` still serves the cache. `BD_COURIER_BASE_URL` defaults to `https://api.bdcourier.com`. A 503 or invalid-phone 422 does not spend the rate-limit budget.
+Without `BD_COURIER_API_KEY`, `POST` returns `503 RISK_PROVIDER_UNCONFIGURED` ("Risk check is not configured.") and `GET` still serves the cache. `BD_COURIER_BASE_URL` defaults to `https://api.bdcourier.com`. A 503 or invalid-phone 422 does not spend the rate-limit budget. The outbound call uses `Http::timeout()` well below PHP's `max_execution_time`, so a slow provider cannot hold the admin page.
 
 ### Risk Level Labels & Colors
 
@@ -632,178 +522,27 @@ Without `BD_COURIER_API_KEY`, `POST` returns `503 RISK_PROVIDER_UNCONFIGURED` ("
 4. **Cache is customer-keyed** — One check for a customer is reused across all their orders; `order_id` records which order prompted the check.
 5. **Wording** — Never use "fraud," "fraudster," "criminal," or "blacklist." Stick to "Customer Risk" and "delivery-history indicators."
 
-## API Testing Guide
+## Manual Test Scenarios
 
-### Manual Test Scenarios
+Run these against a local or staging copy, signed in with the Admin or Manager account from `userid_password.md` (never print the password). In the browser, open an order's detail page and use the Customer Risk section; the same calls can be made from the browser devtools console with the page's CSRF token.
 
-#### Scenario 1: Successful Risk Check
-```
-1. Navigate to /admin/orders/<confirmed-order-id>
-2. Scroll to "Customer Risk" section
-3. Click "Check Customer Risk" button
-4. Observe: Loading state → Risk data displays → Refresh button appears
-5. Expected: Risk level badge shows with appropriate color
-6. Wait 2 seconds, click same order again
-7. Expected: Risk section loads instantly (cached, no API call)
-```
+1. **Successful risk check** — CONFIRMED order → "Check Customer Risk" → the section shows level, counts, checked-at and checked-by; `customer_risk_checks` gains one row.
+2. **Fresh check respects the rate limit** — click again three more times within 15 minutes → the fourth is refused with the rate-limit message and no new row.
+3. **Status filtering** — on a PENDING_CONFIRMATION order the button is disabled with `triggerBlockedReason`; a forced `POST` returns 409.
+4. **Permission enforcement** — a Manager whose `customer.risk.check` was revoked in a test fixture sees no section; a direct `POST` returns 403.
+5. **API failure handling** — point `BD_COURIER_BASE_URL` at an unreachable host on staging → `CHECK_FAILED`, friendly message, order page unaffected.
+6. **No-history response** — a phone with no courier history → `UNKNOWN`, never presented as safe.
+7. **Guest order** — the same flow on a guest order produces the same result shape and caching.
 
-#### Scenario 2: Fresh Check Respects Rate Limit
-```
-1. Check risk for order with customer phone 01912345678
-2. Click "Try Again" / "Check Customer Risk" (an explicit POST, no body)
-3. Click "Refresh" 2 more times (3 checks total = limit)
-4. Click "Refresh" 4th time within 15 minutes
-5. Expected: Error message or 429 response
-6. Wait 15 minutes
-7. Check risk again
-8. Expected: Fresh call succeeds
-```
+Useful checks in the MySQL client (staging only):
 
-#### Scenario 3: Status Filtering
-```
-For each order status, verify:
-- PENDING_CONFIRMATION: Risk section visible but button disabled, POST returns 409
-- CONFIRMED: Button enabled, POST succeeds
-- COD_VERIFICATION_PENDING: Button disabled, POST returns 409
-- PROCESSING: Button enabled, POST succeeds
-- CANCELLED: Button disabled, POST returns 409
-- DELIVERED: Button disabled, POST returns 409
-- RETURNED: Button disabled, POST returns 409
-```
-
-#### Scenario 4: Permission Enforcement
-```
-1. Log in as Manager WITHOUT customer.risk.check permission
-2. Navigate to order with CONFIRMED status
-3. Expected: Risk section not visible (403 on GET)
-4. Login as Admin or Manager WITH permission
-5. Expected: Risk section visible and button clickable
-```
-
-#### Scenario 5: API Failure Handling
-```
-1. Stop or block BD Courier API
-2. Click "Check Customer Risk"
-3. Expected: Error message ("Risk check unavailable — please try again")
-4. Order not cancelled, status unchanged
-5. Retry button available
-6. Restart BD Courier API
-7. Retry: Should succeed
-```
-
-#### Scenario 6: No History Response
-```
-1. Check risk for new customer (no delivery history)
-2. Expected: Risk level shows UNKNOWN
-3. Message shows: "No courier history found."
-4. Risk section displays gracefully (no error styling)
-5. Order unaffected
-```
-
-#### Scenario 7: Guest Order
-```
-1. Create guest order (checkout without login)
-2. Go to admin order detail
-3. Click "Check Customer Risk"
-4. Expected: Works identically to registered customer
-5. Risk section populates with delivery data
-6. Cache is shared if guest later registers with same phone
-```
-
-### Database Query Examples
-
-**Check recent risk checks**
 ```sql
-SELECT 
-  crc.customer_id,
-  c.phone_number,
-  crc.risk_level,
-  crc.checked_at,
-  u.name as checked_by
-FROM customer_risk_checks crc
-JOIN customers c ON c.id = crc.customer_id
-LEFT JOIN users u ON u.id = crc.checked_by
-WHERE crc.checked_at > NOW() - INTERVAL '1 hour'
-ORDER BY crc.checked_at DESC;
+SELECT risk_level, total_orders, checked_at FROM customer_risk_checks
+ WHERE customer_id = ? ORDER BY checked_at DESC LIMIT 5;
+
+SELECT action, created_at FROM audit_logs
+ WHERE entity_type = 'customer_risk_check' ORDER BY created_at DESC LIMIT 5;
 ```
-
-**Audit trail for a specific customer**
-```sql
-SELECT 
-  crc.checked_at,
-  u.name as checked_by,
-  o.order_number,
-  crc.risk_level,
-  crc.risk_score
-FROM customer_risk_checks crc
-LEFT JOIN users u ON u.id = crc.checked_by
-LEFT JOIN orders o ON o.id = crc.order_id
-WHERE crc.customer_id = '<customer_uuid>'
-ORDER BY crc.checked_at DESC;
-```
-
-**Rate limit status (checks in last 15 min per customer)**
-```sql
-SELECT 
-  customer_id,
-  COUNT(*) as check_count,
-  MAX(checked_at) as last_check,
-  MIN(checked_at) as oldest_check
-FROM customer_risk_checks
-WHERE checked_at > NOW() - INTERVAL '15 minutes'
-GROUP BY customer_id
-HAVING COUNT(*) > 0
-ORDER BY check_count DESC;
-```
-
-**Failures and retries**
-```sql
-SELECT 
-  customer_id,
-  COUNT(*) as failure_count,
-  MAX(checked_at) as last_failure
-FROM customer_risk_checks
-WHERE risk_level = 'CHECK_FAILED'
-  AND checked_at > NOW() - INTERVAL '24 hours'
-GROUP BY customer_id
-ORDER BY failure_count DESC;
-```
-
-### Curl Testing Examples
-
-**Get cached result**
-```bash
-curl -X GET \
-  'http://localhost:4000/api/admin/orders/FBK-20260929-TQK5E9/risk-check' \
-  --cookie 'admin_at=<token>'
-```
-
-**Trigger fresh check**
-```bash
-curl -X POST \
-  'http://localhost:4000/api/admin/orders/FBK-20260929-TQK5E9/risk-check' \
-  --cookie 'admin_at=<token>; admin_csrf=<csrf>' \
-  -H 'x-csrf-token: <csrf>'
-```
-
-**Test 409 on invalid status**
-```bash
-curl -X POST \
-  'http://localhost:4000/api/admin/orders/<pending-order-number>/risk-check' \
-  --cookie 'admin_at=<token>; admin_csrf=<csrf>' \
-  -H 'x-csrf-token: <csrf>'
-# Expected: 409 RISK_CHECK_NOT_ALLOWED
-```
-
-**Test permission enforcement**
-```bash
-# Without customer.risk.check permission:
-curl -X GET \
-  'http://localhost:4000/api/admin/orders/FBK-20260929-TQK5E9/risk-check' \
-  --cookie 'admin_at=<limited-token>'
-# Expected: 403 FORBIDDEN
-```
-
 ## Open questions / assumptions
 
 1. **Provider API specifics.** §7.3 states the endpoint, authentication method, request format, and response schema "must be taken from the current official BD Courier API documentation at implementation time — they must not be guessed or assumed from this document," and CLAUDE.md §6 repeats the rule. *Assumption:* the implementing session fetches the current documentation at `https://bdcourier.com/api-docs#endpoints` and writes `bdCourierProvider.ts` against it. **This spec deliberately specifies no provider payload.**

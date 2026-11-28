@@ -2,7 +2,7 @@
 
 ## Goal
 
-After this slice a customer can — entirely on their own initiative, from the profile icon in the header — register with a mobile number and password, log in, recover a password by email OTP, and manage their profile, address, and password. Customer sessions are issued under a `customer` scope that can never reach back-office endpoints. The profile-completeness rule that checkout depends on is implemented and enforced server-side. Registration is never surfaced inside checkout: this slice deliberately builds the account system **without** touching the checkout flow, so the guest-first default in spec 11 cannot regress into an account gate.
+After this slice a customer can — entirely on their own initiative, from the profile icon in the header — register with a mobile number and password, log in, recover a password by email OTP, and manage their profile, address, and password. Customer sessions are issued through the separate `customer` session guard, which can never reach back-office routes. The profile-completeness rule that checkout depends on is implemented and enforced server-side. Registration is never surfaced inside checkout: this slice deliberately builds the account system **without** touching the checkout flow, so the guest-first default in spec 11 cannot regress into an account gate.
 
 ## Requirement references
 
@@ -10,21 +10,21 @@ After this slice a customer can — entirely on their own initiative, from the p
 - `02-customer.md` §2.1 — registration requires mobile phone number + password; the number is unique; one account per number; passwords hashed, never plaintext.
 - `02-customer.md` §2.2 — required profile fields before a registered customer can place an order: full name, mobile, email (optional), Division, District, Upazila/Thana, Union/Ward, detailed address, postal code (optional); the Upazila/Thana and Union/Ward discriminators.
 - `02-customer.md` §2.3 — checkout validation for the registered path: complete → proceed; incomplete → block the order, redirect to the Profile page, identify the missing fields, then return to checkout. Enforced on the backend as well as the frontend.
-- `02-customer.md` §2.4 — login by mobile + password; httpOnly signed session token with defined expiry and refresh; **customer and admin/manager sessions use separate token scopes**; login rate-limited per account and per IP using the §2.5 approach.
+- `02-customer.md` §2.4 — login by mobile + password; secure server-side session with defined expiry and renewal; **customer and admin/manager sessions use separate authentication guards**; login rate-limited per account and per IP using the §2.5 approach.
 - `02-customer.md` §2.5 — forgot-password flow by registered email with OTP; a customer with no email on file cannot use it (accepted v1 constraint); OTP expires after 10 minutes, single-use, max 3 requests per account per 15 minutes, max 5 incorrect attempts per issued OTP before invalidation; no sensitive account information in error messages; thresholds configurable.
 - `02-customer.md` §2.6 — view/edit profile; update phone and email "according to the system's verification rules"; update delivery address; change password; view order history.
 - `02-customer.md` §2.9.4 — a guest customer record has no password and no authentication identity and cannot be used to log in.
 - `02-customer.md` §2.9.8 — optional post-order account creation from the profile icon only; the new account associates with the **existing** customer reference matched by phone number; past orders become visible; the association must verify the phone number (OTP to the phone, or a matching Order Number) so an attacker cannot claim someone else's guest history; the discriminator flips to `REGISTERED`.
 - `06-rbac.md` §5.19 — `CUSTOMER` role applies only to customer records with login credentials; a guest reference holds no role; a customer role never grants back-office access.
-- `11-security-hardening.md` §11.3 — rate limits for login, OTP request, OTP verify, and registration; §11.7 — password hashing, minimum password policy, short-lived tokens, revocable/rotated refresh tokens.
+- `11-security-hardening.md` §11.3 — rate limits for login, OTP request, OTP verify, and registration; §11.7 — password hashing, minimum password policy, bounded and revocable sessions.
 - Skills: `security` §1 (auth/session/OTP), §2, `backend` §2, `frontend` §2, §5, `design` (Customer Account Page, Forms), `test` §4.
 
 ## Depends on
 
 - **01** — API conventions, validation, errors.
-- **02** — `users`, `customers`, the address columns and discriminators, `normalizeBdPhone`, `hashPassword`/`verifyPassword`, `withTransaction`, `audit_logs`.
-- **03** — the session/refresh-token machinery and `refresh_tokens` table (reused here with `scope = 'customer'`), `requireAuth`.
-- **04** — `customerLogin`, `otpRequest`, `otpVerify`, `registration` limiters; `publicCeiling`.
+- **02** — `users`, `customers`, the address columns and discriminators, `Phone::normalize`, `Hash`, `DB::transaction()`, `audit_logs`.
+- **03** — the session-guard machinery (database sessions, regeneration, revocation by deleting `sessions` rows), reused here as the `customer` guard.
+- **04** — `customer-login`, `otp-request`, `otp-verify`, `registration` limiters; `public-ceiling`.
 - **07** — storefront shell (the profile icon lives in the header built there).
 
 ## Scope
@@ -32,7 +32,7 @@ After this slice a customer can — entirely on their own initiative, from the p
 **In scope**
 
 - Customer registration (standalone, from the profile icon).
-- Customer login, refresh, logout, and `me`.
+- Customer login, logout, and `me`.
 - Forgot-password OTP flow: request, verify, reset.
 - Profile read/update, address update, password change.
 - Phone-number change verified by password + email OTP (Admin-performed where no email exists, per §2.6's "system's verification rules"); email change with email verification.
@@ -51,9 +51,9 @@ After this slice a customer can — entirely on their own initiative, from the p
 
 ## Database changes
 
-Migration file: `backend/migrations/0008_customer_auth.sql`
+Migration file: `database/migrations/2026_12_01_000600_create_customer_auth_tables.php`
 
-`users`, `customers`, and `refresh_tokens` already exist. This migration adds the one-time-code table and the verification bookkeeping §2.6 implies.
+`users` and `customers` already exist, and sessions live in Laravel's `sessions` table. This migration adds the one-time-code table and the verification bookkeeping §2.6 implies.
 
 ### `one_time_codes`
 
@@ -61,31 +61,30 @@ Serves password-reset OTPs, phone-change verification, and guest-claim phone ver
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | `gen_random_uuid()` | PK |
-| `purpose` | `otp_purpose` | NOT NULL | — | `PASSWORD_RESET` \| `PHONE_VERIFICATION` \| `GUEST_CLAIM` |
-| `user_id` | `uuid` | NULL | — | FK → `users(id)` ON DELETE CASCADE; NULL for a claim before the account exists |
-| `destination_hash` | `text` | NOT NULL | — | SHA-256 of the normalized email or phone; the raw value is not stored twice |
-| `code_hash` | `text` | NOT NULL | — | Hash of the OTP — the plaintext code is **never** stored |
-| `expires_at` | `timestamptz` | NOT NULL | — | Issued + `OTP_TTL_MINUTES` (default 10) |
-| `consumed_at` | `timestamptz` | NULL | — | Set on successful use — enforces single-use |
-| `invalidated_at` | `timestamptz` | NULL | — | Set when the attempt budget is exhausted |
-| `attempt_count` | `integer` | NOT NULL | `0` | Incremented per incorrect verification |
-| `created_at` | `timestamptz` | NOT NULL | `now()` | |
+| `id` | `char(36)` | NOT NULL | UUID | PK |
+| `purpose` | `varchar(32)` | NOT NULL | — | `CHECK IN ('PASSWORD_RESET','PHONE_VERIFICATION','GUEST_CLAIM')` |
+| `user_id` | `char(36)` | NULL | — | FK → `users(id)` ON DELETE CASCADE; NULL for a claim before the account exists |
+| `destination_hash` | `char(64)` | NOT NULL | — | SHA-256 of the normalized email or phone; the raw value is not stored twice |
+| `code_hash` | `varchar(255)` | NOT NULL | — | Hash of the OTP (`Hash::make`) — the plaintext code is **never** stored |
+| `expires_at` | `datetime(6)` | NOT NULL | — | Issued + `OTP_TTL_MINUTES` (default 10), UTC |
+| `consumed_at` | `datetime(6)` | NULL | — | Set on successful use — enforces single-use |
+| `invalidated_at` | `datetime(6)` | NULL | — | Set when the attempt budget is exhausted |
+| `attempt_count` | `int unsigned` | NOT NULL | `0` | Incremented per incorrect verification |
+| `created_at` | `datetime(6)` | NOT NULL | `CURRENT_TIMESTAMP(6)` | |
+| `live_key` | `varchar(120)` | — | generated | `AS (IF(consumed_at IS NULL AND invalidated_at IS NULL, CONCAT(purpose, ':', destination_hash), NULL)) STORED` |
 
-```sql
-CREATE TYPE otp_purpose AS ENUM ('PASSWORD_RESET','PHONE_VERIFICATION','GUEST_CLAIM');
-```
+`purpose` uses the `App\Enums\OtpPurpose` backed enum (MySQL has no named enum types).
 
 - Index on `(purpose, destination_hash, created_at DESC)` — backs the "max 3 requests per account per 15 minutes" count (§2.5).
-- Partial unique index ensuring at most one live code per purpose+destination: `CREATE UNIQUE INDEX ON one_time_codes (purpose, destination_hash) WHERE consumed_at IS NULL AND invalidated_at IS NULL` — issuing a new code invalidates the previous one in the same transaction, so two valid codes never coexist for one destination.
+- At most one live code per purpose+destination: `UNIQUE (live_key)` on the stored generated column (MySQL has no partial indexes; the column is `NULL` once a code is consumed or invalidated, so only live codes compete). Issuing a new code invalidates the previous one in the same transaction, so two valid codes never coexist for one destination. *(The original implementation keyed this by `(purpose, user_id)`; spec 23 §4.2 maps whichever the final migrated schema uses.)*
 
 ### `users` additions
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `email_verified_at` | `timestamptz` | NULL | — | §2.6 "according to the system's verification rules" |
-| `phone_verified_at` | `timestamptz` | NULL | — | Set when a phone change or guest claim is OTP-verified |
-| `password_changed_at` | `timestamptz` | NULL | — | Used to invalidate outstanding sessions on password change |
+| `email_verified_at` | `datetime(6)` | NULL | — | §2.6 "according to the system's verification rules" |
+| `phone_verified_at` | `datetime(6)` | NULL | — | Set when a phone change or guest claim is OTP-verified |
+| `password_changed_at` | `datetime(6)` | NULL | — | Used to invalidate outstanding sessions on password change |
 
 ### `email_verification_tokens`
 
@@ -93,91 +92,79 @@ Email changes are verified by a link rather than an OTP, since the customer is a
 
 | Column | Type | Null | Notes |
 | --- | --- | --- | --- |
-| `id` | `uuid` | NOT NULL | PK |
-| `user_id` | `uuid` | NOT NULL | FK → `users(id)` ON DELETE CASCADE |
-| `new_email` | `text` | NOT NULL | The pending address |
-| `token_hash` | `text` | NOT NULL | UNIQUE |
-| `expires_at` | `timestamptz` | NOT NULL | Default 24 h |
-| `consumed_at` | `timestamptz` | NULL | |
+| `id` | `char(36)` | NOT NULL | PK |
+| `user_id` | `char(36)` | NOT NULL | FK → `users(id)` ON DELETE CASCADE |
+| `new_email` | `varchar(255)` | NOT NULL | The pending address |
+| `token_hash` | `char(64)` | NOT NULL | UNIQUE (SHA-256 of the emailed token) |
+| `expires_at` | `datetime(6)` | NOT NULL | Default 24 h |
+| `consumed_at` | `datetime(6)` | NULL | |
 
 ## Backend work
 
-### Session scope
+### Session guard
 
-Customer sessions reuse spec 03's machinery with `scope: 'customer'`, cookies named `cust_at` / `cust_rt`, and the same rotation and reuse-detection rules. `requireAuth('customer')` rejects an `admin`-scoped token and vice versa — §2.4's separate-scopes requirement is enforced by the same single check in both directions, so no endpoint can be gated by "is logged in" without also fixing which kind of login.
+Customer sessions reuse spec 03's machinery through the `customer` guard (`config/auth.php`: session driver, provider limited to `role = 'CUSTOMER'`, credential field `phone_number`). Routes in the account area use `auth:customer`; back-office routes use `auth:admin`. Each guard only accepts users its provider can load, so §2.4's separate-guards requirement is enforced by the same check in both directions, and no route can be gated by "is logged in" without also fixing which kind of login.
 
-Access token 15 min, refresh 7 days, both `httpOnly`/`secure`/`sameSite=strict`, with the same double-submit CSRF token as the admin session (§11.5).
+Session idle lifetime and absolute lifetime as in spec 03 (env-configurable), cookie `httpOnly`/`secure`/`sameSite=lax` (lax so links from email and WhatsApp keep the customer signed in), with Laravel's CSRF token on every form and Alpine.js call (§11.5).
 
-`password_changed_at` is embedded in the access token; `requireAuth` rejects a token issued before the stored value, so changing a password invalidates every outstanding session (§11.7's revocability intent).
+On a password change or reset, `password_changed_at` is set and every other `sessions` row for the user is deleted (`Auth::logoutOtherDevices()` semantics), and the current session is regenerated, so changing a password invalidates every outstanding session (§11.7's revocability intent).
 
 ### Routes
 
+In `routes/web.php` (sessions + CSRF). `GET` routes render Blade views; the write routes are form posts that redirect back with errors or a status message. The same paths answer JSON when called by Alpine.js with `Accept: application/json`.
+
 | Method | Path | Auth | Limiter |
 | --- | --- | --- | --- |
-| `POST` | `/api/auth/register` | none | `registration` |
-| `POST` | `/api/auth/login` | none | `customerLogin` |
-| `POST` | `/api/auth/refresh` | refresh cookie | `publicCeiling` |
-| `POST` | `/api/auth/logout` | customer | — |
-| `GET` | `/api/auth/me` | customer | `authenticatedCeiling` |
-| `POST` | `/api/auth/forgot-password` | none | `otpRequest` |
-| `POST` | `/api/auth/verify-otp` | none | `otpVerify` |
-| `POST` | `/api/auth/reset-password` | none (requires a verified OTP grant) | `otpVerify` |
-| `GET` | `/api/customer/profile` | customer | `authenticatedCeiling` |
-| `PATCH` | `/api/customer/profile` | customer | `authenticatedCeiling` |
-| `PUT` | `/api/customer/address` | customer | `authenticatedCeiling` |
-| `POST` | `/api/customer/change-password` | customer | `authenticatedCeiling` |
-| `POST` | `/api/customer/phone-change/request` | customer | `otpRequest` |
-| `POST` | `/api/customer/phone-change/confirm` | customer | `otpVerify` |
-| `POST` | `/api/customer/email-change/request` | customer | `otpRequest` |
-| `GET` | `/api/customer/email-change/confirm` | none (token-bearing link) | `publicCeiling` |
-| `POST` | `/api/auth/claim-guest/request` | none | `otpRequest` |
-| `POST` | `/api/auth/claim-guest/complete` | none | `otpVerify` |
+| `GET`/`POST` | `/auth/register` | guest | `registration` |
+| `GET`/`POST` | `/auth/login` | guest | `customer-login` |
+| `POST` | `/auth/logout` | customer | — |
+| `GET` | `/account/me` (JSON, for Alpine.js header widgets) | customer | `auth-ceiling` |
+| `GET`/`POST` | `/auth/forgot-password` | guest | `otp-request` |
+| `GET`/`POST` | `/auth/verify-otp` | guest | `otp-verify` |
+| `GET`/`POST` | `/auth/reset-password` | guest (requires a verified OTP grant in the session) | `otp-verify` |
+| `GET` | `/account/profile` | customer | `auth-ceiling` |
+| `PATCH` | `/account/profile` | customer | `auth-ceiling` |
+| `PUT` | `/account/addresses` | customer | `auth-ceiling` |
+| `GET`/`POST` | `/account/change-password` | customer | `auth-ceiling` |
+| `POST` | `/account/phone-change/request` | customer | `otp-request` |
+| `POST` | `/account/phone-change/confirm` | customer | `otp-verify` |
+| `POST` | `/account/email-change/request` | customer | `otp-request` |
+| `GET` | `/account/verify-email/{token}` | none (token-bearing link) | `public-ceiling` |
+| `POST` | `/auth/claim-guest/request` | guest | `otp-request` |
+| `POST` | `/auth/claim-guest/complete` | guest | `otp-verify` |
 
-### Types
+### Form Requests and view data
 
-```ts
-// POST /api/auth/register — §2.1 requires only these two fields
-type RegisterRequest = { phoneNumber: string; password: string };
-type RegisterResponse = { customer: CustomerProfileResponse; profileComplete: boolean };
+```text
+RegisterRequest        phone_number: required|string (normalized, BD format), password: required|confirmed|StrongPassword
+                       — §2.1 requires only these two fields
+  → redirect to /account with the session started; view data { customer, profileComplete }
 
-// POST /api/auth/login — §2.4
-type LoginRequest = { phoneNumber: string; password: string };
-type LoginResponse = { customer: CustomerProfileResponse; profileComplete: boolean };
-// Tokens are httpOnly cookies; never in the body.
+LoginRequest           phone_number: required|string, password: required|string   — §2.4
+  → redirect to the intended page; no credential is ever in a body (the session cookie is the credential)
 
-type CustomerProfileResponse = {
-  fullName: string | null;
-  phoneNumber: string;
-  email: string | null;
-  emailVerified: boolean;
-  address: CustomerAddress | null;   // the spec-02 shape, with both discriminators
-};
+Customer profile view data
+  fullName (nullable), phoneNumber, email (nullable), emailVerified,
+  address: CustomerAddress | null   (the spec-02 value object, with both discriminators)
 
-type ProfileCompletenessResponse = {
-  complete: boolean;
-  missingFields: Array<'fullName'|'phoneNumber'|'division'|'district'|'areaUnit'|'wardUnit'|'detailedAddress'>;
-};
+Profile completeness   { complete: bool, missingFields: list of
+                         fullName|phoneNumber|division|district|areaUnit|wardUnit|detailedAddress }
 
-// POST /api/auth/forgot-password — §2.5 step 2
-type ForgotPasswordRequest = { email: string };
-type ForgotPasswordResponse = { requested: true };   // always this, regardless of existence
+ForgotPasswordRequest  email: required|email   — §2.5 step 2
+  → always the same "If that email is registered, a code has been sent" status, regardless of existence
 
-// POST /api/auth/verify-otp — §2.5 steps 5–6
-type VerifyOtpRequest = { email: string; code: string };
-type VerifyOtpResponse = { resetGrant: string };     // short-lived, single-use
+VerifyOtpRequest       email: required|email, code: required|digits:6   — §2.5 steps 5–6
+  → on success stores a short-lived, single-use reset grant in the session (not in the page)
 
-// POST /api/auth/reset-password — §2.5 steps 7–9
-type ResetPasswordRequest = { resetGrant: string; newPassword: string };
+ResetPasswordRequest   new_password: required|confirmed|StrongPassword   — §2.5 steps 7–9 (grant read from the session)
 
-// POST /api/auth/claim-guest/request — §2.9.8 step 5
-type ClaimGuestRequest = { phoneNumber: string };
-// POST /api/auth/claim-guest/complete
-type ClaimGuestCompleteRequest = { phoneNumber: string; code: string; password: string };
+ClaimGuestRequest          phone_number   — §2.9.8 step 5
+ClaimGuestCompleteRequest  phone_number, code (or order_number, see Open questions 1), password
 ```
 
 ### Registration (§2.1)
 
-Inside `withTransaction`:
+Inside `DB::transaction()`:
 
 1. Normalize the phone. Validate the password against the shared minimum policy (§11.7).
 2. Look up `customers` by phone.
@@ -198,22 +185,22 @@ Look up `users` by normalized phone where `role = 'CUSTOMER'` and `is_active`. V
 `POST /auth/forgot-password`:
 1. Normalize and hash the email.
 2. Count live codes for `(PASSWORD_RESET, destination_hash)` in the last `OTP_REQUEST_WINDOW_MINUTES` (default 15). If ≥ `OTP_MAX_REQUESTS` (default **3**), return the same success envelope but issue nothing (§2.5's limit, without revealing that a limit was hit).
-3. If a user with that email exists: invalidate any live code, generate a cryptographically random 6-digit code, store only its hash with `expires_at = now() + 10 minutes`, and send it by email.
+3. If a user with that email exists: invalidate any live code, generate a cryptographically random 6-digit code (`random_int`), store only its hash with `expires_at = now()->addMinutes(10)` (UTC), and send it by email **synchronously** (short SMTP timeout), so queue delay on the cron-driven queue cannot eat into the 10-minute window.
 4. **Always** return `{ requested: true }` — identical whether or not the address is registered (§2.5's no-information-disclosure rule).
 
 `POST /auth/verify-otp`:
 1. Load the live code for the destination. Absent/expired/consumed/invalidated → generic `INVALID_OR_EXPIRED_CODE`.
 2. Compare in constant time. On mismatch, increment `attempt_count`; when it reaches `OTP_MAX_ATTEMPTS` (default **5**), set `invalidated_at` so a new code must be requested (§2.5). Return the same generic error either way.
-3. On match: set `consumed_at` (single-use, §2.5) and return a `resetGrant` — a signed, 10-minute, single-use token bound to the user. The grant exists so the reset step cannot be reached by simply asserting an email; it proves a specific OTP was verified.
+3. On match: set `consumed_at` (single-use, §2.5) and store a reset grant in the session — `['user_id' => ..., 'expires_at' => now()->addMinutes(10)]`, single-use. The grant exists so the reset step cannot be reached by simply asserting an email; it proves a specific OTP was verified, and because it lives server-side in the session it cannot be forged or replayed from another browser.
 
-`POST /auth/reset-password`: verify and consume the grant, validate the new password against the policy, hash it, set `password_changed_at` (invalidating all sessions), revoke every refresh token for the user, and audit. The plaintext appears in no log and no response (§2.1, §11.7).
+`POST /auth/reset-password`: verify and consume the grant, validate the new password against the policy, hash it, set `password_changed_at`, delete every `sessions` row for the user, regenerate the current session, and audit. The plaintext appears in no log and no response (§2.1, §11.7).
 
 Customers with no email on file cannot use this flow — §2.5 states that explicitly as an accepted v1 constraint. The UI says so plainly rather than pretending an email was sent to an address that does not exist.
 
 ### Profile completeness (§2.2/§2.3) — the shared evaluator
 
-```ts
-evaluateProfileCompleteness(customer: CustomerRecord): ProfileCompletenessResponse
+```php
+App\Services\Customers\ProfileCompleteness::evaluate(Customer $customer): array  // ['complete' => bool, 'missingFields' => [...]]
 ```
 
 Complete when `fullName`, `phoneNumber`, `division`, `district`, `areaUnitType` + `areaUnitName`, `wardUnitType` + `wardUnitName`, and `detailedAddress` are all present. `email` and `postalCode` are explicitly optional (§2.2).
@@ -242,7 +229,7 @@ The new number must not already exist on any `customers` row — including a gue
 
 `POST /auth/claim-guest/request` — for a phone number with a `GUEST` `customers` row, issue a `GUEST_CLAIM` OTP **to that phone**. The response is identical whether or not such a row exists (no enumeration of who has ordered).
 
-`POST /auth/claim-guest/complete` — inside `withTransaction`:
+`POST /auth/claim-guest/complete` — inside `DB::transaction()`:
 1. Verify the OTP (same single-use, expiry, and attempt rules).
 2. Re-load the `customers` row by phone; require `account_type = 'GUEST'`.
 3. Create the `users` row with the supplied password, `role = 'CUSTOMER'`, `customer_id` = the **existing** record's id — §2.9.8 step 3's "rather than creating a second, disconnected customer record."
@@ -271,16 +258,16 @@ Past orders become visible because they already reference that `customer_id` (st
 
 ## Frontend work
 
-Storefront routes under `frontend/src/app/(storefront)/account/`, reached **only** from the profile icon in the header (§2, §2.9.8).
+Storefront Blade views under `resources/views/account/` and `resources/views/auth/`, reached **only** from the profile icon in the header (§2, §2.9.8).
 
-- **`/account/register`** — phone + password + confirm. Explains that an account is optional and that checkout works without one (§2's framing), so the page never reads as a gate.
-- **`/account/login`** — phone + password, a "Forgot password?" link, and a link to register.
-- **`/account/forgot-password`** → **`/account/verify-otp`** → **`/account/reset-password`** — three steps mirroring §2.5's flow. The OTP screen shows expiry and remaining-attempt guidance in general terms without revealing counts. If the customer has no email on file, the page states the §2.5 constraint directly.
+- **`/auth/register`** — phone + password + confirm. Explains that an account is optional and that checkout works without one (§2's framing), so the page never reads as a gate.
+- **`/auth/login`** — phone + password, a "Forgot password?" link, and a link to register.
+- **`/auth/forgot-password`** → **`/auth/verify-otp`** → **`/auth/reset-password`** — three steps mirroring §2.5's flow. The OTP screen shows expiry and remaining-attempt guidance in general terms without revealing counts. If the customer has no email on file, the page states the §2.5 constraint directly.
 - **`/account`** — name, phone, email, member-since; full-width 44px actions: My Orders, Saved Addresses, Wishlist, Account Settings, Logout (`design`: Customer Account Page).
-- **`/account/profile`** — the §2.2 fields with Division/District selects, an Upazila/Thana field paired with its rural/metropolitan selector, a Union/Ward field with the same, detailed address, optional postal code. A persistent banner lists missing fields when the profile is incomplete, returned by the backend evaluator rather than computed in the form (`frontend` §2 — the backend is the source of truth).
+- **`/account/profile`** — the §2.2 fields with Division/District selects, an Upazila/Thana field paired with its rural/metropolitan selector, a Union/Ward field with the same, detailed address, optional postal code. A persistent banner lists missing fields when the profile is incomplete, returned by the server-side evaluator rather than computed in the form (`frontend` §2 — the server is the source of truth). The Division → District → Upazila/Thana selects cascade with Alpine.js calling the geography JSON routes.
 - **`/account/change-password`**, **`/account/phone`**, **`/account/email`**.
 - **`/account/orders`** — built here with loading/empty states; populated by spec 15.
-- **`/account/claim`** — the §2.9.8 path: enter phone → **supply a matching Order Number for that phone** → set password. This is §2.9.8 step 5's Order-Number alternative, used because no SMS provider exists (Open questions 1); the page explains that the Order Number is on the order confirmation and in any courier notification. The step is never skippable — an unverified claim is refused, not downgraded.
+- **`/auth/claim`** — the §2.9.8 path: enter phone → **supply a matching Order Number for that phone** → set password. This is §2.9.8 step 5's Order-Number alternative, used because no SMS provider exists (Open questions 1); the page explains that the Order Number is on the order confirmation and in any courier notification. The step is never skippable — an unverified claim is refused, not downgraded.
 
 **Checkout is untouched by this slice.** No page under `/checkout` gains a login prompt, a "continue as guest" choice, or a register link (§2, §2.9.1 step 2). A reviewer should be able to `grep` the checkout directory for "register"/"log in" and find nothing.
 
@@ -288,17 +275,17 @@ Design compliance: labels above inputs at 12px/600, inputs 44px with 16px font (
 
 ## Security requirements
 
-- **Scope separation (§2.4, §5.19).** `requireAuth('customer')` rejects admin tokens; `requireAuth('admin')` rejects customer tokens. A `CUSTOMER` role never reaches a back-office route, which is stated as an absolute.
-- **Passwords** hashed with argon2id/bcrypt via the single spec-02 helper; never stored, logged, returned, or echoed (§2.1, §11.7). The minimum policy is the same one the admin side uses.
+- **Guard separation (§2.4, §5.19).** `auth:customer` rejects a back-office session; `auth:admin` rejects a customer session. A `CUSTOMER` role never reaches a back-office route, which is stated as an absolute.
+- **Passwords** hashed with bcrypt via Laravel `Hash` (spec 02); never stored, logged, returned, or echoed (§2.1, §11.7). The minimum policy is the same one the admin side uses.
 - **OTP rules exactly as §2.5 specifies**: 10-minute expiry, single-use (`consumed_at`), max 3 requests per account per 15 minutes, max 5 incorrect attempts before invalidation. Only the code's **hash** is stored, so a database read does not yield usable codes. Codes are generated with a CSPRNG and compared in constant time (`security` §1: "not guessable/sequential, invalidated after use").
 - **No account enumeration anywhere** (§2.5, §11.2): forgot-password always returns the same body; login returns one error for every failure cause; claim-request is identical for a phone with and without a guest record. This is the rule most likely to be eroded by a well-meant "helpful" message, so it is asserted by tests rather than left to review.
 - **Guest records cannot authenticate** (§2.9.4) — no `users` row exists for them, so there is nothing to attack.
 - **Guest history cannot be claimed without proving the phone** (§2.9.8 step 5) — registration refuses to absorb a guest record, and the claim flow requires an OTP. This closes the exact attack the PRD names.
-- **Session invalidation on password change** — `password_changed_at` plus refresh-token revocation ends every other session.
+- **Session invalidation on password change** — `password_changed_at` plus deleting the user's other `sessions` rows ends every other session.
 - **Email is verified before it becomes a recovery destination**, so an unverified address cannot be used to take over an account.
 - **Rate limiting** per §11.3 on registration, login, OTP request, and OTP verify, keyed by identifier + IP (spec 04).
-- **Input validation** on every route with `.strict()` schemas; phone normalized before any lookup so casing/format variants cannot bypass a per-account limit (§11.6, §11.2).
-- No customer endpoint returns another customer's data; every profile route reads `req.actor.customerId` and never a client-supplied id.
+- **Input validation** on every route with Form Requests that reject unknown fields; phone normalized before any lookup so casing/format variants cannot bypass a per-account limit (§11.6, §11.2).
+- No customer route returns another customer's data; every profile route reads `$request->user('customer')->customer_id` and never a client-supplied id.
 
 ## Data integrity / idempotency
 
@@ -312,11 +299,11 @@ Design compliance: labels above inputs at 12px/600, inputs 44px with 16px font (
 
 ## Acceptance criteria
 
-1. `POST /api/auth/register` with `{phoneNumber:"01712345678", password:"…"}` creates one `customers` row (`REGISTERED`) and one `users` row (`CUSTOMER`), and sets `cust_at`/`cust_rt` httpOnly cookies with no token in the body.
+1. `POST /auth/register` with `phone_number=01712345678` and a valid password creates one `customers` row (`REGISTERED`) and one `users` row (`CUSTOMER`), starts an `httpOnly` session cookie, and puts no credential in the body.
 2. Registering the same number again returns `409 PHONE_ALREADY_REGISTERED`; exactly one account exists.
 3. Registering a number that has an existing **guest** record returns `409 GUEST_RECORD_EXISTS` and creates nothing.
 4. `+8801712345678`, `8801712345678`, and `01712345678` all resolve to the same account on login.
-5. A customer access token on any `/api/admin/*` route returns 401; an admin token on `/api/customer/*` returns 401.
+5. A customer session on any `/admin/*` route is redirected to `/admin/login` (401 for JSON); a back-office session on `/account/*` is redirected to `/auth/login` (401 for JSON).
 6. Login with an unknown number, a guest-only number, and a wrong password all return byte-identical `401` bodies.
 7. `POST /auth/forgot-password` returns `{"requested":true}` for a registered email, an unregistered email, and a malformed-but-valid-shaped email alike — all three responses identical.
 8. A fourth forgot-password request within 15 minutes still returns `{"requested":true}` and issues no new code (`SELECT count(*)` on live codes is unchanged).
@@ -324,21 +311,21 @@ Design compliance: labels above inputs at 12px/600, inputs 44px with 16px font (
 10. A correct OTP used twice succeeds once, then returns `INVALID_OR_EXPIRED_CODE`.
 11. Five wrong OTP attempts invalidate the code; the sixth attempt with the **correct** code still fails, and a new code must be requested.
 12. `one_time_codes` contains no column holding a plaintext code, and the issued code cannot be recovered from any row.
-13. After a password reset, the customer's previously-issued access token is rejected and their refresh token is revoked.
-14. `GET /api/customer/profile` on a fresh account returns `profileComplete: false` with `missingFields` naming full name, division, district, area unit, ward unit, and detailed address — and **not** email or postal code.
+13. After a password reset, the customer's other sessions are gone (their old session cookie no longer authenticates).
+14. `/account/profile` on a fresh account shows `profileComplete: false` with `missingFields` naming full name, division, district, area unit, ward unit, and detailed address — and **not** email or postal code.
 15. Filling every required field flips `complete` to `true`; clearing only `postalCode` or `email` leaves it `true` (§2.2 optional fields).
 16. A profile stored with `areaUnitType: 'THANA'` and `wardUnitType: 'WARD'` reads back with both discriminators intact.
 17. `POST /customer/phone-change/confirm` with a valid OTP updates both `users.phone_number` and `customers.phone_number`; attempting to move to a number already on any customer row returns `409 PHONE_IN_USE`.
 18. An email change does not alter `users.email` until the link is confirmed; an unconfirmed address cannot receive a password-reset OTP.
 19. `POST /auth/claim-guest/complete` with a valid OTP converts the existing guest record to `REGISTERED`, creates a `users` row pointing at that same `customer_id`, and creates **no** second `customers` row.
 20. Attempting the claim without a valid OTP fails; no `users` row is created.
-21. `grep -ri "register\|log in\|sign in" frontend/src/app/\(storefront\)/checkout` returns nothing (§2: checkout never prompts for an account).
+21. `grep -ri "register\|log in\|sign in" resources/views/storefront/checkout` returns nothing (§2: checkout never prompts for an account).
 22. Exceeding the login, registration, or OTP limits returns `429` with `Retry-After`.
 23. At 375px, every account page renders with no horizontal scroll, 44px inputs, and labels above fields.
 
 ## Tests required
 
-Per the `test` skill §4 (abuse-resistance is a named priority area) and §2 (role/scope rules):
+Per the `test` skill §4 (abuse-resistance is a named priority area) and §2 (role/guard rules). Folder `tests/spec-01-auth/`:
 
 1. **OTP expiry** (§2.5) — valid before 10 minutes, rejected after.
 2. **OTP single-use** (§2.5) — second use of a consumed code fails.
@@ -351,12 +338,12 @@ Per the `test` skill §4 (abuse-resistance is a named priority area) and §2 (ro
 9. **Registration refuses to absorb a guest record** (§2.9.8 step 5) — proves the history-hijack path the PRD names is closed.
 10. **Guest claim requires phone verification** (§2.9.8 step 5) — completing without a valid Order Number for that phone fails; with one, the existing `customer_id` is reused and `account_type` flips to `REGISTERED`, with no second customer row. An Order Number belonging to a *different* phone is rejected — this is the exact hijack §2.9.8 step 5 names.
 11. **Claim atomicity** — a forced failure mid-claim leaves neither a `users` row nor a flipped `account_type`.
-12. **Session scope separation** (§2.4, §5.19) — customer token rejected on admin routes and vice versa. Called out separately from spec 03's version because this is the direction a customer would actually attempt.
+12. **Guard separation** (§2.4, §5.19) — a customer session is rejected on admin routes and vice versa. Called out separately from spec 03's version because this is the direction a customer would actually attempt.
 13. **Profile completeness matches §2.2 exactly** — each required field individually missing yields `complete: false` naming it; email and postal code missing yields `complete: true`. One assertion per field, so a drift in the required set fails loudly. This is the rule spec 11's checkout depends on.
 14. **Address discriminators round-trip** (§2.2) — THANA/WARD are not coerced to UPAZILA/UNION.
 15. **Password change invalidates sessions** (§11.7).
 16. **Email must be verified before recovery uses it** — a pending, unconfirmed address cannot receive a reset OTP.
-17. **Rate limits** (§11.3) — for each of `registration`, `customerLogin`, `otpRequest`, `otpVerify`: one request under the limit succeeds and one over it returns 429 (the limiter pair the `test` skill §4 requires per matrix row).
+17. **Rate limits** (§11.3) — for each of `registration`, `customer-login`, `otp-request`, `otp-verify`: one request under the limit succeeds and one over it returns 429 (the limiter pair the `test` skill §4 requires per matrix row).
 18. **Phone change collision** — moving to a number held by any customer record, guest or registered, is rejected.
 19. **Phone change requires re-authentication** (§2.6) — a valid session with a wrong/absent current password cannot change the number, even with a valid email OTP.
 20. **Phone change with no email on file** (§2.6) — self-service returns `409 NO_VERIFICATION_CHANNEL`; the Admin/Manager path under `customer.update` succeeds and writes an audit entry naming the actor and both numbers.

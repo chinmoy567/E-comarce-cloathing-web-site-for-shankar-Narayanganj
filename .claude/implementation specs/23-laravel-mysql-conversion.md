@@ -562,7 +562,7 @@ Env names are kept wherever the concept survives (`PATHAO_*`, `STEADFAST_*`,
 
 | Command | Frequency |
 | --- | --- |
-| `queue:work --stop-when-empty --max-time=50 --tries=3` | every minute, `withoutOverlapping()` |
+| `queue:work --stop-when-empty --max-time=50 --tries=3` | every minute, `withoutOverlapping()`. Jobs that must never repeat a side effect set their own `$tries = 1` (e.g. `SendMetaEvent`, spec 18). |
 | `courier:poll` | every 15 minutes (configurable), `withoutOverlapping()` |
 | `shipments:recover-stuck` | every 5 minutes |
 | `reports:refresh` | as today's rollup schedule (hourly + nightly full day) |
