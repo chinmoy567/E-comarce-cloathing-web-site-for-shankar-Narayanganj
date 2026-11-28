@@ -41,8 +41,16 @@ Never use a placeholder such as "Fashion Store", "Clothing Store", "E-commerce P
 or any other brand name in customer-facing output.
 
 Read the identity from the shared config rather than re-typing it:
-`frontend/src/lib/site.ts` on the frontend, `backend/src/config/constants.ts` plus
-`PUBLIC_SITE_URL` on the backend. Full definition: `01-overview.md` §1.0.
+`config/site.php` (brand name, domain, canonical URL, contact defaults), read with
+`config('site.*')` in PHP and Blade, plus `APP_URL` in `.env` for the absolute base URL.
+Full definition: `01-overview.md` §1.0.
+
+> **Paths.** The Laravel application lives in `laravel/` in this repository. Every
+> Laravel path in these docs (`app/`, `config/`, `routes/`, `resources/`, `database/`,
+> `tests/`) is relative to that folder. The legacy `backend/`, `frontend/` and `shared/`
+> folders (the old Express / Next.js code) stay as a read-only reference until the
+> conversion in `.claude/implementation specs/23-laravel-mysql-conversion.md` is finished
+> and verified. Then they are deleted.
 
 ---
 
@@ -68,26 +76,41 @@ If requirements conflict, identify the conflict before making a major change.
 
 ### Frontend
 
-- Next.js
-- React
-- TypeScript
+- Laravel Blade templates (server-rendered, for SEO)
 - Tailwind CSS
+- Alpine.js (small interactive pieces only)
+- Vite, run **locally only** to build CSS/JS; the compiled files in `public/build/` are
+  deployed. No Node runs on the server.
 
 ### Backend
 
-- Node.js
-- Express.js
-- TypeScript
-- REST API
+- PHP 8.3
+- Laravel 12
+- Web routes (Blade pages, session auth) plus JSON endpoints in `routes/api.php` only
+  where a page or an outside service needs them (cart updates, courier webhooks, Meta events)
 
 ### Database
 
-- PostgreSQL
-- Supabase
+- MySQL 8 (MariaDB 10.6+ compatible), InnoDB, `utf8mb4` / `utf8mb4_unicode_ci`
 
 ### Storage
 
-- Supabase Storage
+- Laravel filesystem on the server: a **private** disk (`storage/app/private`) for payment
+  screenshots and other sensitive files, and the **public** disk (`storage/app/public`,
+  linked to `public/storage`) for product and CMS images
+
+### Hosting
+
+- One shared cPanel plan in Bangladesh: PHP, MySQL, SSH and cron
+- No long-running processes, no Redis, no supervisor, no Node at runtime
+- Queues use the `database` driver. Scheduled work runs from one cron entry
+  (`php artisan schedule:run` every minute), and the scheduler drains queued jobs with
+  `queue:work --stop-when-empty`
+- Cache, sessions and rate-limit counters use the `database` driver (or `file`)
+
+### Tests
+
+- Pest (on PHPUnit) against a separate MySQL test database
 
 Do not introduce another database, backend framework, or major technology unless explicitly required.
 
@@ -96,16 +119,23 @@ Do not introduce another database, backend framework, or major technology unless
 ## 3. Architecture
 
 ```text
-Next.js
+Browser
+   ↓  HTML pages (Blade + Tailwind + Alpine.js), forms, a few JSON calls
+Laravel 12
+   routes → middleware → controllers → Form Requests → services → Eloquent models
    ↓
-Express.js REST API
+MySQL 8 (InnoDB, utf8mb4)
    ↓
-PostgreSQL / Supabase
-   ↓
-Supabase Storage
+Laravel filesystem (private disk + public disk)
+
+cron (every minute) → php artisan schedule:run → scheduled commands + database-queue jobs
 ```
 
-The **Express backend is the business-logic authority**.
+All of this runs on one shared cPanel host.
+
+The **Laravel application is the business-logic authority**. Blade views render what the
+server decided. Alpine.js only improves the interface and never decides prices,
+permissions or state.
 
 The frontend must never be trusted for:
 
@@ -119,7 +149,9 @@ The frontend must never be trusted for:
 - Permissions
 - Security-sensitive operations
 
-Privileged Supabase credentials must remain server-side.
+Database credentials, `APP_KEY`, courier/Meta/risk-provider keys and SMTP passwords stay
+in `.env` on the server. They never appear in Blade output, JavaScript, or the compiled
+Vite assets.
 
 ---
 
@@ -127,14 +159,19 @@ Privileged Supabase credentials must remain server-side.
 
 Always:
 
-- Hash passwords securely.
+- Hash passwords securely (Laravel `Hash`: bcrypt or argon2id).
 - Never store plaintext passwords.
-- Keep secrets in environment variables.
-- Enforce RBAC on the backend.
-- Validate all input server-side.
-- Use parameterized database queries.
-- Rate-limit sensitive endpoints.
-- Protect file uploads.
+- Keep secrets in environment variables (`.env`, read through `config/*.php`; never call
+  `env()` outside config files).
+- Enforce RBAC on the server (middleware, policies and gates), never only by hiding
+  things in Blade.
+- Validate all input server-side (Form Requests).
+- Use parameterized database queries (Eloquent / query-builder bindings; no SQL built
+  from strings).
+- Keep CSRF protection on for every web form and state-changing request.
+- Escape output in Blade (`{{ }}`). Use `{!! !!}` only for HTML that was sanitized on the server.
+- Rate-limit sensitive endpoints (Laravel `RateLimiter` on the database cache store).
+- Protect file uploads (type, size and content checks; private disk for sensitive files).
 - Do not expose secrets or sensitive data in logs.
 - Do not hard-code credentials.
 - Do not trust client-provided prices or totals.
@@ -175,7 +212,9 @@ Use the current official documentation for:
 - Risk/fraud providers
 - Other external services
 
-Keep external integrations isolated in backend service modules.
+Keep external integrations isolated in service classes under `app/Services/`
+(for example `app/Services/Courier/PathaoClient.php`). They call out through Laravel's
+HTTP client with explicit timeouts.
 
 Handle API failures safely without corrupting internal order state.
 
@@ -183,15 +222,27 @@ Handle API failures safely without corrupting internal order state.
 
 ## 7. Database
 
-Use migrations for schema changes.
+Use Laravel migrations (`database/migrations/`) for every schema change. Never edit the
+live schema by hand.
+
+MySQL rules:
+
+- InnoDB tables, `utf8mb4` charset.
+- Money as `decimal(12,2)`, never float.
+- Timestamps stored in UTC (`APP_TIMEZONE=UTC`). Convert to Asia/Dhaka only for display
+  and for business-day reporting.
+- Status values stored as strings and validated by PHP backed enums in `app/Enums/`.
+- MySQL has no partial unique indexes. Use a generated column plus a unique key, or a
+  nullable unique column, as described in spec 23.
 
 Maintain:
 
 - Foreign keys
 - Unique constraints
 - Appropriate indexes
-- Transactions
-- Atomic operations
+- Transactions (`DB::transaction()`)
+- Row locks where needed (`lockForUpdate()`) and atomic conditional updates
+  (`UPDATE ... WHERE status = ?`)
 
 Prevent duplicate orders, double inventory deductions, duplicate shipments, and duplicate payment/event processing.
 
@@ -234,12 +285,16 @@ Do not introduce unnecessary technologies.
 
 ## 10. Test Organization (Spec-Wise)
 
-**All test files must be organized by spec in `backend/tests/`.**
+Tests are Pest tests run against a separate MySQL test database (set in `.env.testing`,
+never the live database). **All test files must be organized by spec in `tests/`**
+(inside `laravel/`).
 
 ### Directory Structure
 
 ```
-backend/tests/
+tests/
+├── Pest.php               # Pest bootstrap (TestCase + RefreshDatabase)
+├── TestCase.php
 ├── spec-01-auth/          # Customer auth & identity tests
 ├── spec-02-admin-rbac/    # Admin operations & RBAC tests
 ├── spec-03-audit/         # Audit logging tests
@@ -256,28 +311,28 @@ backend/tests/
    - If testing a new spec → Create `spec-XX-name/` and save there
    - If testing spec 01-05 → Save in the corresponding existing folder
    - If testing shared infrastructure (migrations, enums, transactions) → Save in `shared/`
-3. **Update the vitest config** (`backend/config/vitest/specXX/vitest.config.ts`):
-   - Add the new test file path to the `include` array
-4. **Document in TEST_ORGANIZATION.md** if creating a new spec folder
+3. **Register a new spec folder as a test suite in `phpunit.xml`**:
+   - Add `<testsuite name="specXX"><directory>tests/spec-XX-name</directory></testsuite>`
+4. **Document in `tests/TEST_ORGANIZATION.md`** if creating a new spec folder
 
 ### Example: Adding a test for Spec 06
 
 ```
-backend/tests/spec-06-shipment/order-shipment.api.test.ts
+tests/spec-06-shipment/OrderShipmentTest.php
 ```
 
-Then update `backend/config/vitest/spec06/vitest.config.ts`:
-```typescript
-include: [
-  'tests/spec-06-shipment/order-shipment.api.test.ts',
-  // ... other tests
-]
+Then add to `phpunit.xml` (once per spec folder):
+```xml
+<testsuite name="spec06">
+    <directory>tests/spec-06-shipment</directory>
+</testsuite>
 ```
 
 ### Why This Matters
 
 - Clear relationship between tests and features
-- Can run spec-specific tests with `npm run test:specXX`
+- Can run spec-specific tests with `php artisan test --testsuite=spec06`
+  (or `./vendor/bin/pest --testsuite=spec06`)
 - Easier to maintain and understand test coverage
 - Aligns with `.claude/project requirement documents/` structure
 
