@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { MetaEventPayload, newEventId } from '@shared/analytics';
 import { sendMetaCapiEvent } from '../services/analytics/metaCapi.js';
+import { listPublicPixelIds } from '../services/analytics/metaPixelTargets.js';
 import { buildMetaUserData } from '../services/analytics/metaUserData.js';
 import { resolveContents } from '../services/analytics/serverValue.js';
 import { AnalyticsEventRequest } from '../validation/analytics.validation.js';
@@ -69,4 +70,22 @@ export async function ingestAnalyticsEvent(req: Request, res: Response): Promise
   });
 
   res.status(200).json({ success: true, eventId: body.eventId });
+}
+
+/**
+ * GET /api/analytics/pixels — enabled Pixel IDs for the browser Pixel. IDs only: no token, no
+ * label. `managed: false` tells the storefront no admin pixels exist, so it may fall back to its
+ * NEXT_PUBLIC_META_PIXEL_ID. Cached briefly by browsers/CDNs; a change applies within a minute.
+ * On a lookup error it answers 503 (no-store); the storefront then uses its fallback pixel.
+ */
+export async function listPublicPixelsController(_req: Request, res: Response): Promise<void> {
+  try {
+    const result = await listPublicPixelIds();
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.status(200).json({ data: result });
+  } catch (err) {
+    logger.error({ error: err instanceof Error ? err.message : String(err) }, 'meta pixel id lookup failed');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Pixel configuration is temporarily unavailable.' } });
+  }
 }
