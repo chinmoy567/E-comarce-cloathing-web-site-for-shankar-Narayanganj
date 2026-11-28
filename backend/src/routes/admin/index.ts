@@ -13,6 +13,7 @@ import customersRoutes from './customers.routes.js';
 import dashboardRoutes from './dashboard.routes.js';
 import reportsRoutes from './reports.routes.js';
 import shippingRoutes from './shipping.routes.js';
+import metaPixelsRoutes from './metaPixels.routes.js';
 import { courierConfigRouter, couriersRouter } from './couriers.routes.js';
 import { rateLimit } from '../../middleware/rateLimit.js';
 import { requireAuth } from '../../middleware/requireAuth.js';
@@ -45,6 +46,7 @@ router.use('/dashboard', requireAuth('admin'), rateLimit('authenticatedCeiling')
 router.use('/reports', requireAuth('admin'), rateLimit('authenticatedCeiling'), requirePasswordChanged, reportsRoutes);
 router.use('/shipping', requireAuth('admin'), rateLimit('authenticatedCeiling'), requirePasswordChanged, shippingRoutes);
 router.use('/couriers', requireAuth('admin'), rateLimit('authenticatedCeiling'), requirePasswordChanged, couriersRouter);
+router.use('/meta-pixels', requireAuth('admin'), rateLimit('authenticatedCeiling'), requirePasswordChanged, metaPixelsRoutes);
 router.use('/courier-config', requireAuth('admin'), rateLimit('authenticatedCeiling'), requirePasswordChanged, courierConfigRouter);
 
 export default router;
