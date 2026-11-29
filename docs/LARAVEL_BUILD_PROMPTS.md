@@ -52,6 +52,13 @@ Claude: read and follow all of these rules before you start any step.
   Even then, finish everything that does not depend on it first.
 - When the step is complete, send the user a message saying the step is completed. Then the
   user can tell you to move to the next step.
+- **After every completed step, also send the user a notification** (after the commit and
+  push, and the progress checklist tick). Use the `PushNotification` tool (load it with
+  ToolSearch if it is deferred). Keep it short, for example: "Frabrilike Step N completed:
+  <step name>. Tests pass, pushed <commit hash>." If that tool is not available (for
+  example in a headless `claude -p` run), fall back to a Windows desktop notification
+  through PowerShell. Never put secrets or passwords in the notification. A failed
+  notification must not block or undo the step. Mention it in the step report and carry on.
 - Only report steps that are actually built. If a step is not built yet, do not show it as
   done or list it as complete.
 
