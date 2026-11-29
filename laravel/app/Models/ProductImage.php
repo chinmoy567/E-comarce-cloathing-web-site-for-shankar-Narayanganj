@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Storage\StorageService;
 use Database\Factories\ProductImageFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -32,6 +33,14 @@ class ProductImage extends Model
             'is_primary' => 'boolean',
             'created_at' => 'immutable_datetime',
         ];
+    }
+
+    /** The browser URL. New rows hold a disk path; imported rows may hold a full URL. */
+    public function url(): string
+    {
+        $path = (string) $this->storage_path;
+
+        return str_starts_with($path, 'http') || str_starts_with($path, '/') ? $path : StorageService::urlForPath($path);
     }
 
     public function product(): BelongsTo

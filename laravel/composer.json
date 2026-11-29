@@ -12,6 +12,7 @@
     "require": {
         "php": "^8.3",
         "brick/math": "^0.14.8",
+        "intervention/image": "^3",
         "laravel/framework": "^12.0",
         "laravel/tinker": "^2.10.1",
         "symfony/html-sanitizer": "^7.4"

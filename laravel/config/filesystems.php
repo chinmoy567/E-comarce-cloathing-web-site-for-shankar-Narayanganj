@@ -47,6 +47,17 @@ return [
             'report' => false,
         ],
 
+        // Payment screenshots and other sensitive files (spec 06). Outside the document root and
+        // never served by the web server: only the signed `files.private` route reads it.
+        'private' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),

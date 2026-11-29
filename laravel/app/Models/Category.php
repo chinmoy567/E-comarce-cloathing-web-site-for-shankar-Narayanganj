@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\ProductStatus;
+use App\Services\Storage\StorageService;
 use Database\Factories\CategoryFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -23,6 +24,12 @@ class Category extends Model
     protected $dateFormat = 'Y-m-d H:i:s.u';
 
     protected $guarded = ['id'];
+
+    protected static function booted(): void
+    {
+        // Deleting the category removes its stored image files too (spec 06): no orphans.
+        static::deleting(fn (self $model) => app(StorageService::class)->deleteOwnedBy('category', $model->id));
+    }
 
     protected function casts(): array
     {
