@@ -39,6 +39,17 @@ Claude: read and follow all of these rules before you start any step.
   of system many times.
 - Do not stop part-way. Finish the **whole** step first: build, test, browser check, commit
   and push.
+- **Never stop the task until the step is completed.** Do not pause for confirmation, do not
+  ask "should I continue?", and do not hand back a half-done step. The user has granted
+  every permission and trusts your engineering judgment. When a decision is needed (design
+  choice, naming, library, edge case, a spec gap), decide it yourself based on your
+  experience, the requirement docs and the existing architecture, note the decision in the
+  step report, and keep going.
+- When something fails (a test, a migration, a server, a login rate limit, a tool error),
+  diagnose it and fix it yourself, then continue. Stopping is allowed only when work is
+  impossible without something only the user can supply (a missing secret or API key, a
+  credential not in `userid_password.md`, or a real conflict between requirement files).
+  Even then, finish everything that does not depend on it first.
 - When the step is complete, send the user a message saying the step is completed. Then the
   user can tell you to move to the next step.
 - Only report steps that are actually built. If a step is not built yet, do not show it as
