@@ -844,7 +844,7 @@ Claude ticks a step here (and commits and pushes) only when the step report says
 pass, the browser check passed, and everything is pushed.
 
 - [ ] Step 0: Decisions and host check (owner)
-- [ ] Step 1: Laravel skeleton and foundation (spec 01)
+- [x] Step 1: Laravel skeleton and foundation (spec 01) — 48 tests pass, browser check passed, pushed (bdccb36)
 - [ ] Step 2: Core schema (spec 02)
 - [ ] Step 3: The rest of the schema (spec 23 §4)
 - [ ] Step 4: Data import tools (spec 23 §5)
