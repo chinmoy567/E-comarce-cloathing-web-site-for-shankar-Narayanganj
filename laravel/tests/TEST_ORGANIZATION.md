@@ -12,7 +12,7 @@ Pest tests, organized by spec (CLAUDE.md §10). Each folder is a `<testsuite>` i
 | `spec-06-rbac/` | `spec06` | Spec 02 permission catalogue seed (§5.18 matrix) and PermissionService grants (+ concurrency) |
 | `spec-07-order-state-machine/` | `spec07` | Spec 12 status-write guard triggers (raw status writes refused outside the transition context) |
 | `spec-13-homepage-cms/` | `spec13` | Spec 17 section_type immutability (model guard) |
-| `spec-23-conversion/` | `spec23` | Spec 23 §4 schema mapping: schema snapshot parity, generated-column uniques, status_sequence, CHECK constraints, reference seeds |
+| `spec-23-conversion/` | `spec23` | Spec 23 §4 schema mapping: schema snapshot parity, generated-column uniques, status_sequence, CHECK constraints, reference seeds. Step 4: `legacy:import` and `legacy:verify` (`LegacyImportTest`, `LegacyVerifyTest`, fake export built by `Fixtures/ExportFixture.php`) |
 
 Folder names follow the legacy Vitest folder a test ports from (docs/LARAVEL_BUILD_PROMPTS.md
 standing rule 4), so RBAC lives in `spec-06-rbac/`, not a new `spec-02-*` name. Create each new
