@@ -1,59 +1,94 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Frabrilike — Laravel application
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+The Frabrilike (https://frabrilike.com) storefront and Admin/Manager back-office:
+Laravel 12 (PHP 8.3), Blade + Tailwind CSS + Alpine.js, MySQL 8. It runs on one shared
+cPanel host with no Node, Redis or long-running process at runtime.
 
-## About Laravel
+Requirements: `../.claude/project requirment documents/`. Build plan:
+`../.claude/implementation specs/` (start with `23-laravel-mysql-conversion.md`).
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Local development (Windows)
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+The tools are installed in `%USERPROFILE%\devtools\` and on the user PATH:
+PHP 8.3 (`php83\`), Composer (`composer\`), MySQL 8.4 (`mysql84\`). Node is used only
+to build CSS/JS.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+### Every time you start working
 
-## Learning Laravel
+```bash
+# 1. Start MySQL (it does not start automatically after a reboot)
+%USERPROFILE%\devtools\start-mysql.bat
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+# 2. In laravel/: web server on http://127.0.0.1:8000 plus Vite hot reload
+composer dev
+```
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+Or run them separately: `php artisan serve` and `npm run dev`.
+Stop MySQL with `%USERPROFILE%\devtools\stop-mysql.bat`.
 
-## Laravel Sponsors
+### First-time setup (a fresh clone)
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+```bash
+cd laravel
+composer install
+npm install
+cp .env.example .env                 # then set DB_PASSWORD
+cp .env.testing.example .env.testing # then set DB_PASSWORD
+php artisan key:generate
+php artisan key:generate --env=testing
+php artisan migrate
+npm run build
+```
 
-### Premium Partners
+Local database credentials are in `%USERPROFILE%\devtools\mysql-credentials.txt`
+(databases `frabrilike` and `frabrilike_test`, user `frabrilike`). Never commit any `.env` file.
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+### Tests
 
-## Contributing
+```bash
+php artisan test                       # everything
+php artisan test --testsuite=shared    # one spec folder
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Tests run against the separate `frabrilike_test` MySQL database (never SQLite).
+`tests/TestCase.php` refuses to run against a database whose name does not end in `_test`.
+Folder layout: `tests/TEST_ORGANIZATION.md`.
 
-## Code of Conduct
+### Windows notes
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+- Windows Smart App Control blocks some unsigned native files. Rollup's native module is
+  blocked, so `package.json` overrides `rollup` with the official `@rollup/wasm-node`
+  build (build-time only). If PHP prints "An Application Control policy has blocked this
+  file", run the command again; the reputation check usually passes the second time.
 
-## Security Vulnerabilities
+## Conventions (spec 01)
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+- **Layering:** route → middleware → controller → Form Request → service → Eloquent model.
+  Only services write to the database.
+- **Validation:** every write has a Form Request extending `App\Http\Requests\BaseFormRequest`,
+  which rejects unknown fields. Lists extend `ListRequest` (page ≥ 1, pageSize 1–100, default 20).
+- **Errors:** services throw `App\Exceptions\*` (`Conflict`, `NotFound`, `InvalidTransition`, …).
+  `App\Exceptions\ErrorResponder` is the only place they become responses:
+  `{ "error": { code, message, details? }, "requestId" }` for `/api/*`, error pages or
+  redirect-with-errors for Blade. Unexpected errors show "An unexpected error occurred."
+- **JSON:** `App\Support\ApiResponse` (`ok`, `paginated`, `error`); in the browser,
+  `resources/js/api.js`.
+- **Identity:** `config('site.*')`, `site_url()`, `page_title()`. Never hard-code the brand or domain.
+- **Config:** `env()` only inside `config/*.php`. Operational parameters live in `config/frabrilike.php`.
+- **CSS:** design tokens in `tailwind.config.js` (colours, spacing `xs`–`3xl`, breakpoints).
+  Use `max-w-page` / `max-w-content` / `max-w-narrow` for widths: `max-w-sm`/`xl`/`3xl`
+  resolve to spacing tokens in Tailwind v4.
+- **Alpine.js:** the CSP build (no `unsafe-eval`). Register components with
+  `Alpine.data('name', ...)` in JS and use `x-data="name"` in Blade.
+- **Inline scripts** must carry the CSP nonce: `nonce="{{ Vite::cspNonce() }}"`.
 
-## License
+## Deployment (cPanel)
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+See `23-laravel-mysql-conversion.md` §10. In short: `npm run build` and
+`composer install --no-dev` locally, upload the code and `public/build/`, then on the server
+run `php artisan migrate --force` and `php artisan config:cache route:cache view:cache`.
+One cron entry runs everything scheduled, including draining the database queue:
+
+```
+* * * * * cd ~/frabrilike/laravel && php artisan schedule:run >> /dev/null 2>&1
+```
