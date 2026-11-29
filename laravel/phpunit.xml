@@ -15,8 +15,17 @@
         <testsuite name="spec03">
             <directory>tests/spec-03-audit</directory>
         </testsuite>
+        <testsuite name="spec05">
+            <directory>tests/spec-05-catalogue</directory>
+        </testsuite>
         <testsuite name="spec06">
             <directory>tests/spec-06-rbac</directory>
+        </testsuite>
+        <testsuite name="spec07">
+            <directory>tests/spec-07-order-state-machine</directory>
+        </testsuite>
+        <testsuite name="spec13">
+            <directory>tests/spec-13-homepage-cms</directory>
         </testsuite>
         <testsuite name="spec23">
             <directory>tests/spec-23-conversion</directory>
