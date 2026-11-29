@@ -57,6 +57,17 @@ final class RawSql
         return $id;
     }
 
+    /** Inserts one row into any table directly (adding a UUID id unless $columns has one or $withId is false) and returns the id. */
+    public static function insertRow(string $table, array $columns, bool $withId = true): ?string
+    {
+        if ($withId) {
+            $columns['id'] ??= (string) Str::uuid();
+        }
+        DB::table($table)->insert($columns);
+
+        return $columns['id'] ?? null;
+    }
+
     /** Inserts a users row directly and returns its id. */
     public static function insertUser(array $columns): string
     {
