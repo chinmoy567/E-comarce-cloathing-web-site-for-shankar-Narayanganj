@@ -357,9 +357,14 @@ Rules:
 2. **Use only the user ID and password written in that file** for the role you are testing.
 3. **Never guess, invent, or try alternative passwords.** Do not reuse passwords from
    memory, old notes, seed scripts, or other files when this file covers the role.
-4. If login fails with the listed credentials, **stop and tell the user**. Do not
-   retry with guessed passwords, and do not reset or change any account password
-   unless the user asks. Repeated failed logins can trigger rate limiting or lockout.
+4. If login fails because of **rate limiting / lockout** (HTTP 429, "too many attempts"),
+   **do not wait it out**. Clear the limiter state (`php artisan cache:clear`; the
+   counters live in the `database` cache store, so a restart alone does not reset them),
+   restart the dev server and every related process, then log in again with the
+   credentials from `userid_password.md`. Do this autonomously; no need to ask.
+   If login fails for any other reason (wrong password, account missing), **stop and
+   tell the user**. Never retry with guessed passwords, and do not reset or change any
+   account password unless the user asks.
 5. If the role you need is not in the file, **ask the user** for the credentials.
 6. **Never print the passwords** in chat output, commits, logs, test fixtures, or
    any other file. Refer to them only by role or user ID.
