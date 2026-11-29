@@ -49,6 +49,38 @@ Alpine.data('rateLimited', () => ({
     },
 }));
 
+// Customer address form (spec 08): the district list follows the chosen division. Convenience only:
+// the server checks that the district belongs to the division.
+Alpine.data('addressForm', () => ({
+    busy: false,
+    division: '',
+    district: '',
+    init() {
+        this.division = this.$el.dataset.division || '';
+        this.district = this.$el.dataset.district || '';
+        this.filter();
+    },
+    divisionChanged() {
+        this.district = '';
+        this.filter();
+    },
+    filter() {
+        const select = this.$el.querySelector('#district');
+        for (const option of select.options) {
+            if (!option.value) continue;
+            const show = option.dataset.division === this.division;
+            option.hidden = !show;
+            option.disabled = !show;
+        }
+        this.$nextTick(() => {
+            select.value = this.district;
+        });
+    },
+    start() {
+        this.busy = true;
+    },
+}));
+
 // Asks before a destructive action. The server enforces the real rules either way.
 Alpine.data('confirmFirst', () => ({
     ask(event) {

@@ -59,6 +59,10 @@ it('paginates in every declared list route (the controller or its service calls 
 
 it('exposes the out-of-band admin reset only as a CLI command, never a route (admin surface invariant)', function () {
     foreach (Route::getRoutes()->getRoutes() as $route) {
+        // The storefront has its own customer reset (/auth/reset-password, spec 08); only the back office must have none.
+        if (! str_starts_with($route->uri(), 'admin')) {
+            continue;
+        }
         expect(strtolower($route->uri().' '.$route->getActionName()))->not->toContain('reset-password');
     }
 });

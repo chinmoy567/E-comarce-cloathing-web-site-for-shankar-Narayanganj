@@ -35,6 +35,15 @@ return [
         'min_length' => (int) env('PASSWORD_MIN_LENGTH', 12),
     ],
 
+    // Spec 08 / 02-customer §2.5: email one-time codes. Every number is env-driven.
+    'otp' => [
+        'ttl_minutes' => (int) env('OTP_TTL_MINUTES', 10),
+        'max_requests' => (int) env('OTP_MAX_REQUESTS', 3),
+        'request_window_minutes' => (int) env('OTP_REQUEST_WINDOW_MINUTES', 15),
+        'max_attempts' => (int) env('OTP_MAX_ATTEMPTS', 5),
+        'email_link_hours' => (int) env('EMAIL_VERIFY_TTL_HOURS', 24),
+    ],
+
     'admin' => [
         // Idle expiry is SESSION_LIFETIME; this is the absolute limit since login.
         'session_absolute_minutes' => (int) env('ADMIN_SESSION_ABSOLUTE_MINUTES', 10080),

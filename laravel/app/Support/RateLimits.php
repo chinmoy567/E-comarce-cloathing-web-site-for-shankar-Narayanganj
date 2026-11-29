@@ -35,8 +35,8 @@ final class RateLimits
     private const IDENTIFIERS = [
         'customer-login' => [['phone', 'phone_number'], 'phone', 'storefront.auth.login'],
         'admin-login' => [['user_identifier'], 'lower', 'admin.auth.login'],
-        'otp-request' => [['phone', 'phone_number'], 'phone', null],
-        'otp-verify' => [['otp_id', 'phone', 'phone_number'], 'lower', null],
+        'otp-request' => [['phone', 'phone_number', 'email'], 'phone', null],
+        'otp-verify' => [['otp_id', 'phone', 'phone_number', 'email'], 'lower', null],
         'guest-order-lookup' => [['order_number', 'orderNumber'], 'upper', null],
         'track-order' => [['tracking_id', 'trackingId', 'tracking_code', 'order_number'], 'upper', null],
     ];

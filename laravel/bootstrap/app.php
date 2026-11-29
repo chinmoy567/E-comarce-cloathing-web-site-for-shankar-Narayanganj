@@ -5,6 +5,7 @@ use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\EnforceLockout;
 use App\Http\Middleware\LimitRequestBody;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\UseCustomerGuard;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -52,9 +53,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // Spec 04: `lockout:<limiter>` (back-off) runs just before `throttle:<limiter>` on a route.
         $middleware->alias(['lockout' => EnforceLockout::class]);
 
+        // Storefront routes use the customer guard by default; /admin routes switch to `admin` (UseAdminGuard).
+        $middleware->web(append: [UseCustomerGuard::class]);
+
         // Signed-out staff go to the back-office login, signed-in staff skip it.
-        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.login') : url('/'));
-        $middleware->redirectUsersTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.dashboard') : url('/'));
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.login') : route('auth.login'));
+        $middleware->redirectUsersTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.dashboard') : route('account.home'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // The only place an exception becomes a response. Reporting (logging the full

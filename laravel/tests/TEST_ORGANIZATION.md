@@ -6,7 +6,7 @@ Pest tests, organized by spec (CLAUDE.md §10). Each folder is a `<testsuite>` i
 | Folder | Suite | Covers |
 | --- | --- | --- |
 | `shared/` | `shared` | Foundation (spec 01): migrations, health endpoint, error envelope and hygiene, strict Form Requests, pagination, body limit, CORS, CSRF, security headers, log redaction, layouts. Spec 02: enum parity, CustomerService (+ concurrency), UserService, transactions. Step 3: geography schema and seed |
-| `spec-01-auth/` | `spec01` | Spec 02 identity constraints (raw SQL: role CHECK, role shape, phone uniques and format, single system admin, address discriminators) and the phone normalizer |
+| `spec-01-auth/` | `spec01` | Spec 02 identity constraints (raw SQL: role CHECK, role shape, phone uniques and format, single system admin, address discriminators) and the phone normalizer. Step 8 (spec 08): customer register/login/guard separation/rate limits (`CustomerAuthTest`), email OTP recovery and email change (`PasswordRecoveryTest`), guest claim by Order Number (`GuestClaimTest`), profile completeness and address (`ProfileTest`), phone change (`PhoneChangeTest`). Ports the `spec-01-auth/customerRecovery` and `customerVerification` cases |
 | `spec-03-audit/` | `spec03` | Spec 02 append-only audit log (AuditLogger, AuditLog model, securityEvents scope). Step 5: the `/admin/audit-logs` page (`AuditLogPageTest`) |
 | `spec-04-security/` | `spec04` | Step 6 (spec 04): named rate limiters and back-off (`RateLimitTest`), `UploadValidator`, `HtmlSanitizer`, `SafeHttp`, `StorefrontOrHttpsUrl` rule, pagination registry, HTTPS/headers baseline |
 | `spec-05-catalogue/` | `spec05` | Spec 05 catalogue constraints (stock never negative, no stored OUT_OF_STOCK, compare-at price, category and attribute delete guards) |
