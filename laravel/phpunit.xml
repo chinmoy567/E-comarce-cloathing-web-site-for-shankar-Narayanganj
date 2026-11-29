@@ -9,6 +9,9 @@
         <testsuite name="shared">
             <directory>tests/shared</directory>
         </testsuite>
+        <testsuite name="spec01">
+            <directory>tests/spec-01-auth</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>

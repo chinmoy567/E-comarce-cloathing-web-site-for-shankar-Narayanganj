@@ -2,10 +2,13 @@
 
 namespace App\Enums;
 
-/** 06-rbac.md §5.19. The column using it is created in spec 02. */
+/**
+ * 06-rbac.md §5.19: exactly these three roles. Mirrors the users_role_check
+ * CHECK constraint; SUPER_ADMIN and STAFF do not exist.
+ */
 enum UserRole: string
 {
-    case Admin = 'ADMIN';
-    case Manager = 'MANAGER';
-    case Customer = 'CUSTOMER';
+    case ADMIN = 'ADMIN';
+    case MANAGER = 'MANAGER';
+    case CUSTOMER = 'CUSTOMER';
 }

@@ -6,13 +6,15 @@ use Illuminate\Support\Facades\Schema;
 
 // Spec 01, tests required #8. No RefreshDatabase: migrate:fresh issues DDL.
 
-it('creates the framework tables with migrate:fresh on MySQL', function () {
+it('creates the framework and identity tables with migrate:fresh on MySQL', function () {
     expect(Artisan::call('migrate:fresh', ['--force' => true]))->toBe(0);
 
-    foreach (['migrations', 'cache', 'cache_locks', 'sessions', 'jobs', 'job_batches', 'failed_jobs'] as $table) {
+    $tables = ['migrations', 'cache', 'cache_locks', 'sessions', 'jobs', 'job_batches', 'failed_jobs',
+        // Spec 02 identity tables.
+        'customers', 'users', 'permissions', 'user_permissions', 'audit_logs'];
+    foreach ($tables as $table) {
         expect(Schema::hasTable($table))->toBeTrue("missing table {$table}");
     }
-    expect(Schema::hasTable('users'))->toBeFalse();
 });
 
 it('applies each migration once when migrate runs twice', function () {
