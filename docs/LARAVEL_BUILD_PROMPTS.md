@@ -31,6 +31,19 @@ MySQL site, one step at a time. The order follows
 
 Claude: read and follow all of these rules before you start any step.
 
+### 0. How to work (autonomy and reporting)
+
+- Never ask the user for permission. All permissions are already granted. Make the sensible
+  decision yourself and keep going. (Rule 9 still applies: stop only when truly blocked.)
+- Work like a senior software engineer with 15 years of experience who has built this kind
+  of system many times.
+- Do not stop part-way. Finish the **whole** step first: build, test, browser check, commit
+  and push.
+- When the step is complete, send the user a message saying the step is completed. Then the
+  user can tell you to move to the next step.
+- Only report steps that are actually built. If a step is not built yet, do not show it as
+  done or list it as complete.
+
 ### 1. Read first
 
 - Read `.claude/CLAUDE.md` and follow it.
