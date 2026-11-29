@@ -846,7 +846,7 @@ pass, the browser check passed, and everything is pushed.
 - [ ] Step 0: Decisions and host check (owner)
 - [x] Step 1: Laravel skeleton and foundation (spec 01) — 48 tests pass, browser check passed, pushed (bdccb36)
 - [x] Step 2: Core schema (spec 02) — 243 tests pass, migrate:fresh --seed checked on dev DB, pushed (0436719)
-- [ ] Step 3: The rest of the schema (spec 23 §4)
+- [x] Step 3: The rest of the schema (spec 23 §4) — 456 tests pass, migrate:fresh --seed checked on dev DB (49 app tables, legacy parity), pushed (92ad4ad)
 - [ ] Step 4: Data import tools (spec 23 §5)
 - [ ] Step 5: Admin login, RBAC, Manager accounts (spec 03)
 - [ ] Step 6: Rate limiting and security (spec 04)
