@@ -106,6 +106,30 @@ Folder layout: `tests/TEST_ORGANIZATION.md`.
 - **Concurrency tests:** `tests/Support/race.php` runs closures in separate PHP processes.
   Those test files must not use `RefreshDatabase` and must clean up their own rows.
 
+## Schema conventions (Step 3, spec 23 §4)
+
+- **Final schema, not history:** the migrations reproduce the final legacy schema (all of
+  `backend/migrations`), one file per business area. `tests/spec-23-conversion/Fixtures/schema.json`
+  is the expected column list; a deliberate schema change updates it in the same commit.
+- **Partial uniques:** a legacy `UNIQUE ... WHERE col IS NOT NULL` is a plain unique (MySQL
+  allows many NULLs). Any other `WHERE` becomes a generated column that is `NULL` when the
+  predicate is false, plus a unique key. Use **STORED**, except when a base column has an
+  `ON DELETE CASCADE` / `SET NULL` foreign key: MySQL refuses that, so use **VIRTUAL**
+  (indexable in InnoDB). Generated columns are in the model's `$guarded` and are never imported.
+- **Format CHECKs** that use `REGEXP` on letters also need `COLLATE utf8mb4_bin`, or `^[A-Z]`
+  accepts lower case.
+- **No CHECK on a column with an FK action** (CASCADE / SET NULL): MySQL refuses it. Enforce
+  that rule in the service instead (`carts` owner rule, `CartService`).
+- **Status writes:** `order_status`, `payment_status` and `shipment_status` change only inside
+  `OrderStateMachine`, which sets `@frabrilike_transition_ctx = 1` in its transaction and clears
+  it in `finally`. The `orders_status_write_guard` / `shipments_status_write_guard` triggers
+  refuse any other change. Creating them needs `SUPER` or `log_bin_trust_function_creators=1`
+  when binary logging is on (set in `devtools\my.ini`); if the host refuses, the migration logs
+  a critical warning and continues (spec 23 H-3).
+- **Reference rows:** couriers and shipping zones are seeded by their migrations (as the legacy
+  ones were); geography only by `php artisan db:seed` (`GeographySeeder`, dataset in
+  `database/data/geography/`). All seeders are idempotent and keep admin edits.
+
 ## Deployment (cPanel)
 
 See `23-laravel-mysql-conversion.md` §10. In short: `npm run build` and
