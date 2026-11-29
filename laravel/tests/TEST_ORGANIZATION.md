@@ -13,6 +13,7 @@ Pest tests, organized by spec (CLAUDE.md §10). Each folder is a `<testsuite>` i
 | `spec-06-rbac/` | `spec06` | Spec 02 permission catalogue seed (§5.18 matrix) and PermissionService grants (+ concurrency). Step 5 (spec 03): the matrix through real gates (`RbacMatrixTest`), `ManagerServiceTest`, Manager pages over HTTP (`ManagerPagesTest`), back-office login, guards, sessions (`AdminAuthTest`) |
 | `spec-07-order-state-machine/` | `spec07` | Spec 12 status-write guard triggers (raw status writes refused outside the transition context) |
 | `spec-13-homepage-cms/` | `spec13` | Spec 17 section_type immutability (model guard) |
+| `spec-22-storage/` | `spec22` | Step 7 (spec 06): product and category image upload/primary/reorder/alt text/delete over HTTP (`ProductImagesTest`, `CategoryImagesTest`), `StorageService` paths, private disk and failures (`StorageServiceTest`), signed private-file links (`PrivateFilesTest`), set-primary and image-limit races (`PrimaryImageConcurrencyTest`) |
 | `spec-23-conversion/` | `spec23` | Spec 23 §4 schema mapping: schema snapshot parity, generated-column uniques, status_sequence, CHECK constraints, reference seeds. Step 4: `legacy:import` and `legacy:verify` (`LegacyImportTest`, `LegacyVerifyTest`, fake export built by `Fixtures/ExportFixture.php`) |
 
 Folder names follow the legacy Vitest folder a test ports from (docs/LARAVEL_BUILD_PROMPTS.md
@@ -51,6 +52,8 @@ The old Vitest suites in `../backend/tests/` are the checklist of cases to port.
 | `spec-06-rbac/permissions.seed.test.ts` | `spec-06-rbac/PermissionSeedTest` | |
 | `spec-06-rbac/permissions.repository.test.ts` | `spec-06-rbac/PermissionServiceTest`, `spec-06-rbac/PermissionGrantConcurrencyTest` | |
 | `spec-05-catalogue/catalogue.schema.test.ts` | `spec-05-catalogue/CatalogueSchemaTest` | The second-primary-image case is in `spec-23-conversion/GeneratedColumnUniquesTest`. |
+| `spec-22-storage/productImages.api.test.ts` | `spec-22-storage/ProductImagesTest`, `CategoryImagesTest`, `StorageServiceTest`, `PrimaryImageConcurrencyTest` | Supabase bucket fakes become `Storage::fake()`. The signed-URL read cases of `paymentProof.api.test.ts` are in `PrivateFilesTest`. |
+| `spec-22-storage/paymentProof.api.test.ts`, `paymentResubmission.api.test.ts` | not yet ported | They test the checkout payment routes (orders, Transaction ID, resubmission); they are ported with Step 14 (spec 11), which reuses `StorageService` and the signed-link pattern from this step. |
 | `shared/geography.repository.test.ts` (cases 6 to 10) | `shared/GeographySchemaTest` | The read functions (cases 1 to 5) come with `GeographyService`. |
 | `spec-13-homepage-cms/homepageSections.sectionTypeImmutable.test.ts` (schema part) | `spec-13-homepage-cms/SectionTypeImmutableTest` | The trigger is replaced by the model guard; the API part comes with the CMS admin (step 20). |
 

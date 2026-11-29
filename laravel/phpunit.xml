@@ -30,6 +30,9 @@
         <testsuite name="spec13">
             <directory>tests/spec-13-homepage-cms</directory>
         </testsuite>
+        <testsuite name="spec22">
+            <directory>tests/spec-22-storage</directory>
+        </testsuite>
         <testsuite name="spec23">
             <directory>tests/spec-23-conversion</directory>
         </testsuite>
