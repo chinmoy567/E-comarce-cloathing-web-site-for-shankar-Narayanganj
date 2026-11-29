@@ -81,6 +81,30 @@ Folder layout: `tests/TEST_ORGANIZATION.md`.
 - **Alpine.js:** the CSP build (no `unsafe-eval`). Register components with
   `Alpine.data('name', ...)` in JS and use `x-data="name"` in Blade.
 - **Inline scripts** must carry the CSP nonce: `nonce="{{ Vite::cspNonce() }}"`.
+- **Specific error codes:** `Conflict::withCode('CUSTOMER_PHONE_EXISTS', '...')` keeps the
+  class status (409) with a more specific `error.code`.
+
+## Data conventions (spec 02)
+
+- **Transactions:** every multi-statement atomic operation runs in one
+  `DB::transaction(fn () => ..., attempts: 3)` on the single MySQL connection, with
+  `lockForUpdate()` on the rows it must serialize on. Keep transactions short: never make an
+  outbound HTTP call (courier, Meta, risk check, SMTP) inside one. Business logic stays in
+  PHP services, never in stored procedures.
+- **Uniques decide races:** "create or reuse" is one `INSERT ... ON DUPLICATE KEY UPDATE`
+  (see `CustomerService::upsertByPhone`), never check-then-insert. Map
+  `UniqueConstraintViolationException` (MySQL 1062) to a `Conflict` with a specific code.
+- **Value sets:** `varchar(32)` + `CHECK (col COLLATE utf8mb4_bin IN (...))` + a PHP backed
+  enum in `app/Enums` (UPPER_CASE cases). The `COLLATE utf8mb4_bin` matters: the column
+  collation is case-insensitive. `tests/shared/EnumParityTest` fails if a CHECK and its enum
+  drift apart; add a row there for every new value set.
+- **Phones:** every phone goes through `App\Support\Phone::normalize()` before storage or lookup.
+- **Writers:** `CustomerService`, `Staff\UserService`, `Auth\PermissionService` and
+  `Audit\AuditLogger` are the only writers of their tables. The audit log is append-only.
+- **Reference data:** seeders are idempotent upserts. The permission catalogue is also seeded
+  by a migration, so `php artisan migrate` alone gives the 47 rows.
+- **Concurrency tests:** `tests/Support/race.php` runs closures in separate PHP processes.
+  Those test files must not use `RefreshDatabase` and must clean up their own rows.
 
 ## Deployment (cPanel)
 

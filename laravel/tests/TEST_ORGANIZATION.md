@@ -5,11 +5,14 @@ Pest tests, organized by spec (CLAUDE.md §10). Each folder is a `<testsuite>` i
 
 | Folder | Suite | Covers |
 | --- | --- | --- |
-| `shared/` | `shared` | Foundation (spec 01): migrations, health endpoint, error envelope and hygiene, strict Form Requests, pagination, body limit, CORS, CSRF, security headers, log redaction, layouts |
+| `shared/` | `shared` | Foundation (spec 01): migrations, health endpoint, error envelope and hygiene, strict Form Requests, pagination, body limit, CORS, CSRF, security headers, log redaction, layouts. Spec 02: enum parity, CustomerService (+ concurrency), UserService, transactions |
+| `spec-01-auth/` | `spec01` | Spec 02 identity constraints (raw SQL: role CHECK, role shape, phone uniques and format, single system admin, address discriminators) and the phone normalizer |
+| `spec-03-audit/` | `spec03` | Spec 02 append-only audit log (AuditLogger, AuditLog model, securityEvents scope) |
+| `spec-06-rbac/` | `spec06` | Spec 02 permission catalogue seed (§5.18 matrix) and PermissionService grants (+ concurrency) |
 
-Planned folders (create each one when its first test is written, register it in
-`phpunit.xml`, and add a row above): `spec-01-auth`, `spec-02-admin-rbac`, `spec-03-audit`,
-`spec-04-security`, `spec-05-catalogue`, … `spec-22-storage`, `spec-23-conversion`.
+Folder names follow the legacy Vitest folder a test ports from (docs/LARAVEL_BUILD_PROMPTS.md
+standing rule 4), so RBAC lives in `spec-06-rbac/`, not a new `spec-02-*` name. Create each new
+folder when its first test is written, register it in `phpunit.xml`, and add a row above.
 The old Vitest suites in `../backend/tests/` are the checklist of cases to port.
 
 ## Legacy Vitest files ported (spec 23 §9 checklist)
@@ -22,9 +25,20 @@ The old Vitest suites in `../backend/tests/` are the checklist of cases to port.
 | `shared/migrate.test.ts` | `shared/MigrationsTest` | |
 | `shared/pagination.test.ts` | `shared/PaginationTest` | Supabase range-bound conversion is replaced by Laravel's paginator. |
 
-Not yet ported (later steps): `shared/customers.repository`, `users.repository`, `enums.parity`,
-`transaction` (step 2/3), `geography.*` (step 2/3), `safeFetch` (step 6),
-`courierLocationMapping` (step 17), `resetAdminPassword.script` (step 5).
+| `shared/customers.repository.test.ts` | `shared/CustomerServiceTest`, `shared/CustomerConcurrencyTest` | The concurrency case uses real separate processes (`tests/Support/race.php`). |
+| `shared/users.repository.test.ts` | `shared/UserServiceTest` | Passing `role` / `customer_id` / `is_system_admin` to update now throws instead of being silently ignored. |
+| `shared/enums.parity.test.ts` | `shared/EnumParityTest` | Reads the MySQL CHECK clauses instead of `pg_enum`. Covers the spec 02 value sets; later specs add rows. |
+| `shared/transaction.test.ts` | `shared/TransactionTest` | |
+| `spec-01-auth/schema.identity.test.ts` | `spec-01-auth/IdentitySchemaTest` | Adds lower-case value cases (the MySQL collation is case-insensitive). |
+| `spec-01-auth/phone.test.ts` | `spec-01-auth/PhoneTest` | |
+| `spec-03-audit/audit.repository.test.ts` | `spec-03-audit/AuditLoggerTest` | `listAll` (the admin audit list) is spec 03 and not built yet. |
+| `spec-06-rbac/permissions.seed.test.ts` | `spec-06-rbac/PermissionSeedTest` | |
+| `spec-06-rbac/permissions.repository.test.ts` | `spec-06-rbac/PermissionServiceTest`, `spec-06-rbac/PermissionGrantConcurrencyTest` | |
+
+Not yet ported (later steps): `geography.*` (step 3), `safeFetch` (step 6),
+`courierLocationMapping` (step 17), `resetAdminPassword.script` (step 5), and every case in
+`spec-01-auth`, `spec-03-audit` and `spec-06-rbac` that needs login, routes or permission
+enforcement (step 5).
 
 ## Rules
 
@@ -34,3 +48,6 @@ Not yet ported (later steps): `shared/customers.repository`, `users.repository`,
   concurrency tests must not, because DDL and second connections break its transaction.
 - Outbound HTTP is blocked (`Http::preventStrayRequests()`); fake providers with `Http::fake()`.
 - Shared fixtures live in `<folder>/Fixtures/` (not executed: names do not end in `Test.php`).
+- Helpers live in `tests/Support/`: `RawSql` (raw constraint inserts, and `assertRejected`
+  checking the MySQL error code and constraint name) and `race()` (closures in parallel
+  processes). Race closures must be one per line and must not use `$this`.
