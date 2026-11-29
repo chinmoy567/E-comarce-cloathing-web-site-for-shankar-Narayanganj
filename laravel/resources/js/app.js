@@ -227,13 +227,13 @@ Alpine.data('variantSelector', () => ({
     selected: {},
     defaults: {},
     init() {
-        const d = this.$el.dataset;
+        const d = this.$root.dataset;
         this.variants = JSON.parse(d.variants || '[]');
         this.links = JSON.parse(d.links || '{"default":null,"variants":{}}');
         this.attributeCount = parseInt(d.attributeCount || '0', 10);
-        const price = this.$el.querySelector('[data-price]');
-        const compare = this.$el.querySelector('[data-compare-at]');
-        const stock = this.$el.querySelector('[data-stock]');
+        const price = this.$root.querySelector('[data-price]');
+        const compare = this.$root.querySelector('[data-compare-at]');
+        const stock = this.$root.querySelector('[data-stock]');
         this.defaults = {
             price: price ? price.textContent : '',
             compare: compare ? compare.textContent : '',
@@ -243,7 +243,7 @@ Alpine.data('variantSelector', () => ({
         this.render();
     },
     options() {
-        return this.$el.querySelectorAll('[data-option]');
+        return this.$root.querySelectorAll('[data-option]');
     },
     matches(variant, ignoreAttribute) {
         return Object.entries(this.selected).every(
@@ -287,9 +287,9 @@ Alpine.data('variantSelector', () => ({
         });
 
         const variant = this.current();
-        const price = this.$el.querySelector('[data-price]');
-        const compare = this.$el.querySelector('[data-compare-at]');
-        const stock = this.$el.querySelector('[data-stock]');
+        const price = this.$root.querySelector('[data-price]');
+        const compare = this.$root.querySelector('[data-compare-at]');
+        const stock = this.$root.querySelector('[data-stock]');
         if (price) price.textContent = variant ? variant.priceLabel : this.defaults.price;
         if (compare) {
             const text = variant ? variant.compareAtLabel : this.defaults.compare;
@@ -302,7 +302,7 @@ Alpine.data('variantSelector', () => ({
             stock.classList.toggle('text-error', out);
             stock.classList.toggle('text-accent', !out);
         }
-        const chat = this.$el.querySelector('[data-whatsapp]');
+        const chat = this.$root.querySelector('[data-whatsapp]');
         if (chat) {
             const href = (variant && this.links.variants[variant.id]) || this.links.default;
             if (href) chat.setAttribute('href', href);
