@@ -117,8 +117,14 @@ After the automated tests pass, check the website by hand in the browser:
 - Use the account for the role you are testing: Admin, Manager (`manager_test1`,
   `manager_test2`), or Customer.
 - Never guess or invent passwords. Never reset or change a password unless the user asks.
-- If a login fails with the listed password, **stop and tell the user**. Do not keep trying,
-  because repeated failures can lock the account.
+- Always log in with the credentials from `userid_password.md`, every time, so you do not
+  cause failed attempts in the first place.
+- If login is blocked by **rate limiting or lockout** (429, "too many attempts"), **do not
+  wait and do not stop**. Run `php artisan cache:clear` (the counters live in the database
+  cache store, so a restart alone does not reset them), restart the dev server and every
+  related process, then log in again with the same credentials. Do this on your own.
+- If login fails for any other reason (wrong password, account missing), **stop and tell
+  the user**. Never try guessed passwords.
 - If the role you need is not in the file, ask the user.
 - **Never print a password** in chat, in commits, in code, in test files, or in logs. Refer
   to accounts only by role or user ID.
