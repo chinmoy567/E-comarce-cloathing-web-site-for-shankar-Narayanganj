@@ -26,7 +26,7 @@ final class UserService
     ];
 
     private const UPDATE_FIELDS = [
-        'email', 'email_verified_at', 'phone_number', 'password_hash', 'is_active', 'must_change_password', 'last_login_at',
+        'user_identifier', 'email', 'email_verified_at', 'phone_number', 'password_hash', 'is_active', 'must_change_password', 'last_login_at',
     ];
 
     /**

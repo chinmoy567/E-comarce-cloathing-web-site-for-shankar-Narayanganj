@@ -42,6 +42,20 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // Back office (spec 03). Its provider only ever returns ADMIN / MANAGER rows,
+        // so a customer login can never authenticate here (02-customer §2.4).
+        'admin' => [
+            'driver' => 'session',
+            'provider' => 'admin_users',
+        ],
+
+        // Storefront accounts (spec 08 builds login). Declared now so the two
+        // guards are provably separate.
+        'customer' => [
+            'driver' => 'session',
+            'provider' => 'customer_users',
+        ],
     ],
 
     /*
@@ -67,10 +81,17 @@ return [
             'model' => env('AUTH_MODEL', User::class),
         ],
 
-        // 'users' => [
-        //     'driver' => 'database',
-        //     'table' => 'users',
-        // ],
+        'admin_users' => [
+            'driver' => 'role_scoped',
+            'model' => User::class,
+            'roles' => ['ADMIN', 'MANAGER'],
+        ],
+
+        'customer_users' => [
+            'driver' => 'role_scoped',
+            'model' => User::class,
+            'roles' => ['CUSTOMER'],
+        ],
     ],
 
     /*

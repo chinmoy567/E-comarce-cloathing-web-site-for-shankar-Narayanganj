@@ -25,6 +25,13 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasFactory, HasUuids;
 
+    /** Same as the column defaults, so a new in-memory user reads the way a saved one does. */
+    protected $attributes = [
+        'is_active' => true,
+        'must_change_password' => false,
+        'is_system_admin' => false,
+    ];
+
     protected $dateFormat = 'Y-m-d H:i:s.u';
 
     protected $fillable = [

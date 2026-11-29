@@ -15,12 +15,17 @@ use Illuminate\Foundation\Http\Middleware\ValidatePostSize;
 use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
+        then: function () {
+            // Back office (spec 03): same web group (session, CSRF), under /admin.
+            Route::middleware('web')->group(base_path('routes/admin.php'));
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         // Global order (spec 01): TrustProxies -> AssignRequestId -> SecurityHeaders -> LimitRequestBody.
@@ -41,6 +46,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // web: EncryptCookies -> StartSession -> ShareErrorsFromSession -> ValidateCsrfToken (Laravel default).
         // Rate limiters for web and api groups are appended here by spec 04.
+
+        // Signed-out staff go to the back-office login, signed-in staff skip it.
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.login') : url('/'));
+        $middleware->redirectUsersTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.dashboard') : url('/'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // The only place an exception becomes a response. Reporting (logging the full
@@ -49,5 +58,9 @@ return Application::configure(basePath: dirname(__DIR__))
             return app(ErrorResponder::class)->render($e, $request);
         });
 
-        $exceptions->shouldRenderJsonWhen(fn (Request $request) => ErrorResponder::isApi($request));
+        // Never copy a password back into a re-shown form.
+        $exceptions->dontFlash(['current_password', 'password', 'password_confirmation', 'new_password', 'new_password_confirmation']);
+
+        // JSON for /api, and for any caller that asks for JSON (for example the admin "who am I" call).
+        $exceptions->shouldRenderJsonWhen(fn (Request $request) => ErrorResponder::isApi($request) || $request->expectsJson());
     })->create();

@@ -3,6 +3,8 @@
 namespace App\Services\Auth;
 
 use App\Enums\PermissionKey;
+use App\Enums\PermissionTier;
+use App\Enums\UserRole;
 use App\Exceptions\ValidationFailed;
 use App\Models\Permission;
 use App\Models\User;
@@ -24,6 +26,66 @@ final class PermissionService
     {
         // Sorted in PHP so the order is plain byte order, not the column collation's.
         return Permission::query()->get()->sortBy('key', SORT_STRING)->values();
+    }
+
+    /**
+     * Every key the user may use right now (06-rbac §5.18):
+     *  ADMIN    -> every key whose admin_tier is YES
+     *  MANAGER  -> manager_tier YES, plus manager_tier ASSIGNED keys granted to them.
+     *              A NO key is never included, even if a stray grant row exists.
+     *  CUSTOMER -> nothing (a customer never gets back-office access).
+     *
+     * Read from the database once per request (kept on the request, never in a
+     * cache that outlives it), so a revoke applies on the very next request.
+     *
+     * @return list<string>
+     */
+    public function effectiveKeys(User $user): array
+    {
+        $request = app()->bound('request') ? request() : null;
+        $slot = 'permissions.'.$user->getKey();
+        if ($request !== null && is_array($cached = $request->attributes->get($slot))) {
+            return $cached;
+        }
+
+        $keys = match ($user->role) {
+            UserRole::ADMIN => Permission::query()
+                ->where('admin_tier', PermissionTier::YES->value)->pluck('key')->all(),
+            UserRole::MANAGER => $this->managerKeys($user),
+            default => [],
+        };
+        sort($keys, SORT_STRING);
+
+        $request?->attributes->set($slot, $keys);
+
+        return $keys;
+    }
+
+    /** Drop the per-request memo for a user (called when their grants change). */
+    public function forget(string $userId): void
+    {
+        if (app()->bound('request')) {
+            request()->attributes->remove('permissions.'.$userId);
+        }
+    }
+
+    public function allows(User $user, PermissionKey|string $key): bool
+    {
+        return in_array($key instanceof PermissionKey ? $key->value : $key, $this->effectiveKeys($user), true);
+    }
+
+    /** @return list<string> */
+    private function managerKeys(User $user): array
+    {
+        $granted = $this->grantsFor($user);
+
+        return Permission::query()
+            ->where(fn ($q) => $q
+                ->where('manager_tier', PermissionTier::YES->value)
+                ->orWhere(fn ($q) => $q
+                    ->where('manager_tier', PermissionTier::ASSIGNED->value)
+                    ->whereIn('key', $granted)))
+            ->pluck('key')->all();
     }
 
     /** @return list<string> the user's granted keys, sorted */
@@ -59,6 +121,7 @@ final class PermissionService
              ON DUPLICATE KEY UPDATE id = id',
             [(string) Str::orderedUuid(), $userId, $key, $grantedBy],
         );
+        $this->forget($userId);
     }
 
     /** Revoking a key that is not held is a no-op. */
@@ -68,6 +131,7 @@ final class PermissionService
             ->where('user_id', $userId)
             ->where('permission_key', $key instanceof PermissionKey ? $key->value : $key)
             ->delete();
+        $this->forget($userId);
     }
 
     private function knownKey(PermissionKey|string $key): string

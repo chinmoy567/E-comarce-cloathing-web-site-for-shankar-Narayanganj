@@ -18,6 +18,24 @@ return [
         'large_body_max_kb' => (int) env('REQUEST_LARGE_BODY_MAX_KB', 6144),
     ],
 
+    // Spec 03: the one system Admin is seeded from these (never committed), and
+    // every back-office password follows the same policy (11-security-hardening §11.7).
+    'seed_admin' => [
+        'user_id' => env('SEED_ADMIN_USER_ID'),
+        'password' => env('SEED_ADMIN_PASSWORD'),
+        // Only for admin:reset-password in a non-interactive shell; the command prompts when unset.
+        'reset_password' => env('ADMIN_RESET_PASSWORD'),
+    ],
+
+    'password' => [
+        'min_length' => (int) env('PASSWORD_MIN_LENGTH', 12),
+    ],
+
+    'admin' => [
+        // Idle expiry is SESSION_LIFETIME; this is the absolute limit since login.
+        'session_absolute_minutes' => (int) env('ADMIN_SESSION_ABSOLUTE_MINUTES', 10080),
+    ],
+
     'pagination' => [
         'default_page_size' => 20,
         'max_page_size' => 100,
