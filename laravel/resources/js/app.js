@@ -11,4 +11,21 @@ window.Alpine = Alpine;
 window.api = api;
 window.ApiError = ApiError;
 
+// Stops a double click from sending a form twice (the server still guards every write).
+Alpine.data('submitOnce', () => ({
+    busy: false,
+    start() {
+        this.busy = true;
+    },
+}));
+
+// Asks before a destructive action. The server enforces the real rules either way.
+Alpine.data('confirmFirst', () => ({
+    ask(event) {
+        if (!window.confirm('Delete this Manager? This cannot be undone.')) {
+            event.preventDefault();
+        }
+    },
+}));
+
 Alpine.start();

@@ -1,7 +1,8 @@
 {{--
     Admin/Manager back-office shell. Pages: @extends('layouts.admin').
-    Navigation and access checks arrive with spec 03; hiding a link here is never
-    the permission check (RBAC is enforced by middleware, gates and policies).
+    Links are shown with @can so staff only see what they may use, but that is
+    clarity, not security: every route is guarded by auth:admin and can:<key>
+    middleware, and a direct URL to a forbidden page is refused.
 --}}
 <!DOCTYPE html>
 <html lang="en">
@@ -16,13 +17,41 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="min-h-screen bg-surface">
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-lg focus:top-sm focus:rounded focus:bg-white focus:px-lg focus:py-sm">Skip to content</a>
+
     <header class="border-b border-border bg-secondary">
-        <div class="flex h-14 items-center justify-between px-lg">
-            <span class="text-lg font-semibold text-white">{{ config('site.name') }} Admin</span>
+        <div class="mx-auto flex min-h-14 max-w-page flex-wrap items-center justify-between gap-x-lg gap-y-sm px-lg py-sm">
+            <a href="{{ auth('admin')->check() ? route('admin.dashboard') : route('admin.login') }}" class="text-lg font-semibold text-white">
+                {{ config('site.name') }} Admin
+            </a>
+
+            @auth('admin')
+                <nav aria-label="Back office" class="flex flex-wrap items-center gap-x-lg gap-y-xs text-sm">
+                    @unless(auth('admin')->user()->must_change_password)
+                        <a href="{{ route('admin.dashboard') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Dashboard</a>
+                        @can('user.manager.create')
+                            <a href="{{ route('admin.managers.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Managers</a>
+                        @endcan
+                        @can('audit.view')
+                            <a href="{{ route('admin.audit-logs.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Audit log</a>
+                        @endcan
+                    @endunless
+                    <a href="{{ route('admin.password.edit') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Change password</a>
+                    <span class="text-text-tertiary">{{ $currentStaff['userIdentifier'] ?? '' }} ({{ ucfirst(strtolower($currentStaff['role'] ?? '')) }})</span>
+                    <form method="POST" action="{{ route('admin.logout') }}">
+                        @csrf
+                        <button type="submit" class="inline-flex min-h-11 items-center rounded border border-white px-lg text-white hover:bg-white hover:text-secondary">Sign out</button>
+                    </form>
+                </nav>
+            @endauth
         </div>
     </header>
 
     <main id="main" class="mx-auto max-w-page px-lg py-2xl">
+        @if (session('status'))
+            <p role="status" class="mb-lg rounded border border-success bg-white px-lg py-md text-sm text-text-primary">{{ session('status') }}</p>
+        @endif
+
         @yield('content')
     </main>
 </body>
