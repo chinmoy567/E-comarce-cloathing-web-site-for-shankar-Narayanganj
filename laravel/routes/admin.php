@@ -1,13 +1,17 @@
 <?php
 
+use App\Http\Controllers\Admin\AttributeController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\AuthController;
+use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\CategoryImageController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\ManagerController;
 use App\Http\Controllers\Admin\PermissionCatalogueController;
 use App\Http\Controllers\Admin\PrivateFileUrlController;
+use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ProductImageController;
+use App\Http\Controllers\Admin\VariantController;
 use App\Http\Middleware\EnsureActiveStaff;
 use App\Http\Middleware\RequirePasswordChanged;
 use App\Http\Middleware\UseAdminGuard;
@@ -54,6 +58,32 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         Route::post('managers/{manager}/reactivate', [ManagerController::class, 'reactivate'])->middleware('can:user.manager.update')->name('managers.reactivate');
         Route::delete('managers/{manager}', [ManagerController::class, 'destroy'])->middleware('can:user.manager.delete')->name('managers.destroy');
         Route::put('managers/{manager}/permissions', [ManagerController::class, 'setPermissions'])->middleware('can:permission.assign')->name('managers.permissions');
+
+        // Catalogue (spec 05, 06-rbac §5.18). Price, visibility and stock are separate routes with their
+        // own permission: a Manager holding only product.update cannot change any of them.
+        Route::get('catalogue/categories', [CategoryController::class, 'index'])->middleware('can:category.manage')->defaults('lists', true)->name('catalogue.categories.index');
+        Route::post('catalogue/categories', [CategoryController::class, 'store'])->middleware('can:category.manage')->name('catalogue.categories.store');
+        Route::patch('catalogue/categories/{category}', [CategoryController::class, 'update'])->middleware('can:category.manage')->whereUuid('category')->name('catalogue.categories.update');
+        Route::delete('catalogue/categories/{category}', [CategoryController::class, 'destroy'])->middleware('can:category.manage')->whereUuid('category')->name('catalogue.categories.destroy');
+
+        Route::get('catalogue/attributes', [AttributeController::class, 'index'])->middleware('can:product.attribute.manage')->defaults('lists', true)->name('catalogue.attributes.index');
+        Route::post('catalogue/attributes', [AttributeController::class, 'store'])->middleware('can:product.attribute.manage')->name('catalogue.attributes.store');
+        Route::post('catalogue/attributes/{attribute}/values', [AttributeController::class, 'storeValue'])->middleware('can:product.attribute.manage')->whereUuid('attribute')->name('catalogue.attributes.values.store');
+        Route::delete('catalogue/attributes/{attribute}/values/{value}', [AttributeController::class, 'destroyValue'])->middleware('can:product.attribute.manage')->whereUuid(['attribute', 'value'])->name('catalogue.attributes.values.destroy');
+
+        // The matrix has no "Product View" row, so listing and opening a product is gated on product.update.
+        Route::get('catalogue/products', [ProductController::class, 'index'])->middleware('can:product.update')->defaults('lists', true)->name('catalogue.products.index');
+        Route::get('catalogue/products/create', [ProductController::class, 'create'])->middleware('can:product.create')->name('catalogue.products.create');
+        Route::post('catalogue/products', [ProductController::class, 'store'])->middleware('can:product.create')->name('catalogue.products.store');
+        Route::get('catalogue/products/{product}', [ProductController::class, 'show'])->middleware('can:product.update')->whereUuid('product')->name('catalogue.products.show');
+        Route::patch('catalogue/products/{product}', [ProductController::class, 'update'])->middleware('can:product.update')->whereUuid('product')->name('catalogue.products.update');
+        Route::delete('catalogue/products/{product}', [ProductController::class, 'destroy'])->middleware('can:product.delete')->whereUuid('product')->name('catalogue.products.destroy');
+        Route::patch('catalogue/products/{product}/price', [ProductController::class, 'updatePrice'])->middleware('can:product.price.manage')->whereUuid('product')->name('catalogue.products.price');
+        Route::patch('catalogue/products/{product}/visibility', [ProductController::class, 'updateVisibility'])->middleware('can:product.visibility.manage')->whereUuid('product')->name('catalogue.products.visibility');
+        Route::post('catalogue/products/{product}/variants', [VariantController::class, 'store'])->middleware('can:product.variant.manage')->whereUuid('product')->name('catalogue.variants.store');
+        Route::patch('catalogue/variants/{variant}', [VariantController::class, 'update'])->middleware('can:product.variant.manage')->whereUuid('variant')->name('catalogue.variants.update');
+        Route::delete('catalogue/variants/{variant}', [VariantController::class, 'destroy'])->middleware('can:product.variant.manage')->whereUuid('variant')->name('catalogue.variants.destroy');
+        Route::patch('catalogue/variants/{variant}/stock', [VariantController::class, 'updateStock'])->middleware('can:inventory.manage')->whereUuid('variant')->name('catalogue.variants.stock');
 
         // Images (spec 06). Upload routes get their own body limit via frabrilike.request.large_body_paths.
         Route::get('catalogue/products/{product}/images', [ProductImageController::class, 'index'])->middleware('can:product.update')->name('catalogue.products.images.manage');

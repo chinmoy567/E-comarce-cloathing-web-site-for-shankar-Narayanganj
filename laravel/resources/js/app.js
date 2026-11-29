@@ -90,6 +90,27 @@ Alpine.data('confirmFirst', () => ({
     },
 }));
 
+// Variant rows of the new-product form (spec 05): add or remove a row. The row HTML comes from a
+// server-rendered <template> with __INDEX__ in the field names; the server validates every field.
+Alpine.data('variantRows', () => ({
+    next: 0,
+    init() {
+        this.next = this.$refs.rows.querySelectorAll('[data-variant-row]').length;
+    },
+    add() {
+        const holder = document.createElement('div');
+        holder.appendChild(this.$refs.template.content.cloneNode(true));
+        this.$refs.rows.insertAdjacentHTML('beforeend', holder.innerHTML.replaceAll('__INDEX__', String(this.next)));
+        this.next += 1;
+    },
+    remove(event) {
+        const rows = this.$refs.rows.querySelectorAll('[data-variant-row]');
+        if (rows.length > 1) {
+            event.target.closest('[data-variant-row]').remove();
+        }
+    },
+}));
+
 // Image upload widget (spec 06): preview, a quick type/size check, and a progress bar.
 // All of it is feedback only: the server re-checks type, size and content and its answer is shown as-is.
 Alpine.data('imageUploader', () => ({

@@ -29,6 +29,15 @@
                 <nav aria-label="Back office" class="flex flex-wrap items-center gap-x-lg gap-y-xs text-sm">
                     @unless(auth('admin')->user()->must_change_password)
                         <a href="{{ route('admin.dashboard') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Dashboard</a>
+                        @can('product.update')
+                            <a href="{{ route('admin.catalogue.products.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Products</a>
+                        @endcan
+                        @can('category.manage')
+                            <a href="{{ route('admin.catalogue.categories.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Categories</a>
+                        @endcan
+                        @can('product.attribute.manage')
+                            <a href="{{ route('admin.catalogue.attributes.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Sizes &amp; colours</a>
+                        @endcan
                         @can('user.manager.create')
                             <a href="{{ route('admin.managers.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Managers</a>
                         @endcan
@@ -51,6 +60,10 @@
         @if (session('status'))
             <p role="status" class="mb-lg rounded border border-success bg-white px-lg py-md text-sm text-text-primary">{{ session('status') }}</p>
         @endif
+
+        @error('catalogue')
+            <p role="alert" class="mb-lg rounded border-2 border-error bg-white px-lg py-md text-sm text-error">{{ $message }}</p>
+        @enderror
 
         @yield('content')
     </main>
