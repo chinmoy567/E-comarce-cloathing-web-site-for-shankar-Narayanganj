@@ -848,7 +848,7 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 2: Core schema (spec 02) — 243 tests pass, migrate:fresh --seed checked on dev DB, pushed (0436719)
 - [x] Step 3: The rest of the schema (spec 23 §4) — 456 tests pass, migrate:fresh --seed checked on dev DB (49 app tables, legacy parity), pushed (92ad4ad)
 - [ ] Step 4: Data import tools (spec 23 §5)
-- [ ] Step 5: Admin login, RBAC, Manager accounts (spec 03)
+- [x] Step 5: Admin login, RBAC, Manager accounts (spec 03) — 689 tests pass, browser check passed (phone-width not measurable in this browser), pushed (5917e37)
 - [ ] Step 6: Rate limiting and security (spec 04)
 - [ ] Step 7: File storage and uploads (spec 06)
 - [ ] Step 8: Customer accounts (spec 08)

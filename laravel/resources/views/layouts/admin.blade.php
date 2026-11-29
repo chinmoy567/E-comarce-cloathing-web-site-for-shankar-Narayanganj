@@ -21,7 +21,7 @@
 
     <header class="border-b border-border bg-secondary">
         <div class="mx-auto flex min-h-14 max-w-page flex-wrap items-center justify-between gap-x-lg gap-y-sm px-lg py-sm">
-            <a href="{{ auth('admin')->check() ? route('admin.dashboard') : route('admin.login') }}" class="text-lg font-semibold text-white">
+            <a href="{{ auth('admin')->check() ? route('admin.dashboard') : route('admin.login') }}" class="inline-flex min-h-11 items-center text-lg font-semibold text-white">
                 {{ config('site.name') }} Admin
             </a>
 
