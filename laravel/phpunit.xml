@@ -12,6 +12,9 @@
         <testsuite name="spec01">
             <directory>tests/spec-01-auth</directory>
         </testsuite>
+        <testsuite name="spec06">
+            <directory>tests/spec-06-rbac</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>

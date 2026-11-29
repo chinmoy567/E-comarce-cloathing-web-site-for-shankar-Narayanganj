@@ -7,11 +7,11 @@ use Illuminate\Database\Seeder;
 class DatabaseSeeder extends Seeder
 {
     /**
-     * Seeders for permissions, couriers, geography and the system admin are added
-     * by specs 02 onward. Every seeder must be idempotent (safe to run twice).
+     * Reference data only. Every seeder must be idempotent (safe to run twice).
+     * Couriers, geography and the system admin are added by later specs.
      */
     public function run(): void
     {
-        //
+        $this->call(PermissionSeeder::class);
     }
 }
