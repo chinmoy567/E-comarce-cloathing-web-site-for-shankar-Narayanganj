@@ -87,7 +87,7 @@ final class ErrorResponder
             $status = $e->status();
             $message = $status >= 500 ? self::GENERIC_MESSAGE : $e->getMessage();
 
-            return [$status, $e->errorCode(), $message, $e->details(), $e->headers()];
+            return [$status, $e->clientCode(), $message, $e->details(), $e->headers()];
         }
 
         if ($e instanceof ValidationException) {

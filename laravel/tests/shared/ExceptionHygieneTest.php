@@ -16,6 +16,7 @@ beforeEach(function () {
 
     Route::middleware('api')->get('/api/_test/boom', fn () => throw new RuntimeException('boom secret-detail'));
     Route::middleware('api')->get('/api/_test/conflict', fn () => throw new Conflict('This order was already confirmed.'));
+    Route::middleware('api')->get('/api/_test/specific', fn () => throw Conflict::withCode('CUSTOMER_PHONE_EXISTS', 'This phone number is already in use.'));
     Route::middleware('api')->get('/api/_test/upstream', fn () => throw new Upstream('Pathao said: token xyz expired'));
 });
 
@@ -41,6 +42,13 @@ it('passes a business exception message through with its code', function () {
         ->assertStatus(409)
         ->assertJsonPath('error.code', 'CONFLICT')
         ->assertJsonPath('error.message', 'This order was already confirmed.');
+});
+
+it('passes a specific error code through with the class status (spec 02 error table)', function () {
+    $this->getJson('/api/_test/specific')
+        ->assertStatus(409)
+        ->assertJsonPath('error.code', 'CUSTOMER_PHONE_EXISTS')
+        ->assertJsonPath('error.message', 'This phone number is already in use.');
 });
 
 it('never shows the message of a 5xx business exception', function () {

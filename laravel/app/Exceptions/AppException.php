@@ -13,6 +13,9 @@ use Throwable;
  */
 abstract class AppException extends RuntimeException
 {
+    /** A more specific client code (e.g. CUSTOMER_PHONE_EXISTS) than the class default. */
+    protected ?string $specificCode = null;
+
     /** @param list<array{field: string, message: string}> $details */
     public function __construct(
         string $message = '',
@@ -21,6 +24,26 @@ abstract class AppException extends RuntimeException
         ?Throwable $previous = null,
     ) {
         parent::__construct($message !== '' ? $message : static::defaultMessage(), 0, $previous);
+    }
+
+    /**
+     * Same status as the class, with a specific error code, for example
+     * Conflict::withCode('CUSTOMER_PHONE_EXISTS', 'This phone number is already registered.').
+     *
+     * @param  list<array{field: string, message: string}>  $details
+     */
+    public static function withCode(string $code, string $message = '', array $details = []): static
+    {
+        $e = new static($message, $details);
+        $e->specificCode = $code;
+
+        return $e;
+    }
+
+    /** The code the client sees: the specific one if set, else the class default. */
+    final public function clientCode(): string
+    {
+        return $this->specificCode ?? $this->errorCode();
     }
 
     abstract public function status(): int;
@@ -50,7 +73,7 @@ abstract class AppException extends RuntimeException
             return false;
         }
 
-        Log::info('Request rejected', ['code' => $this->errorCode(), 'status' => $this->status()]);
+        Log::info('Request rejected', ['code' => $this->clientCode(), 'status' => $this->status()]);
 
         return true;
     }
