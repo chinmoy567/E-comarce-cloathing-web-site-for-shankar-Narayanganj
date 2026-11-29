@@ -127,3 +127,23 @@ Decided while adding the frontend detail to specs 14–21; each is recorded wher
 | `CUSTOM_CONTENT.body` is server-sanitized HTML rendered as such; "escape at render" applies to all other text. | 17 |
 | Laravel migrations reproduce the **final implemented schema** (spec 23 §4, built from `backend/migrations/`), so imported data fits. Where a spec's original table design differs from what was implemented (e.g. spec 11's payment tables), the implemented schema wins and the spec's behaviour rules still apply. | 02–21, 23 |
 | Field shapes written as `field: type` inside `text` blocks describe the arrays passed to Blade views or returned as JSON; they are notation, not TypeScript. | all |
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.

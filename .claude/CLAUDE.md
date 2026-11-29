@@ -274,6 +274,7 @@ Before changing code:
 4. Make the smallest appropriate change.
 5. Test the affected functionality.
 6. Verify that existing features were not broken.
+7. Commit and push that change immediately (§12, mandatory).
 
 Do not rewrite working systems unnecessarily.
 
@@ -365,7 +366,11 @@ Rules:
 
 ---
 
-## 12. Commit and Push After Every Change
+## 12. Commit and Push After Every Change (MANDATORY)
+
+This rule is **mandatory and has no exceptions**. It applies to the main session and to
+every subagent (backend-builder, frontend-builder, testing-agent, courier-integration,
+security-agent, reviewers), every skill, and every implementation spec or plan.
 
 After **every single small change** is complete and verified, commit it and push it
 to GitHub immediately. Do not batch several unrelated changes into one commit, and do
@@ -383,6 +388,9 @@ Rules:
    explicitly asks.
 6. If a commit or push fails (hook failure, conflict, auth error), stop, fix the cause
    or report it to the user. Do not work around it silently.
+7. Stage only the files you changed, by explicit path. Never `git add -A` / `git add .`
+   (other sessions or agents may have unrelated work in the tree).
+8. A change is not "done" until it is committed **and** pushed. Report the commit hash.
 
 ---
 
