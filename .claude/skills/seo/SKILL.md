@@ -82,3 +82,23 @@ placeholder like "Fashion Store" or "E-commerce Platform".
 - **Sitemap and canonical URLs must stay in sync with the actual published/unpublished state of catalogue and CMS content** — a product hidden from the storefront but still in the sitemap, or vice versa, is a real bug, not a nitpick.
 - **SEO metadata is backend-data-driven, never hardcoded per page** — product/category names, prices, and descriptions come from the same data source the page itself renders from, matching the project's general rule that the backend/database is the single source of truth.
 - **Don't introduce a second metadata mechanism outside `<x-seo>`** (e.g. `@section('meta')` blocks written per page) — use the one component consistently across all pages.
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.

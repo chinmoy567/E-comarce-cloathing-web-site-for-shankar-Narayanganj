@@ -71,3 +71,23 @@ Mirrors the same priority order as the `test` and `security` skills — these ar
 - **Read `07-order-state-machine.md` and `06-rbac.md` before modeling any table those areas touch** — they are the authoritative source for enum values and role constraints, not the narrative docs.
 - **A schema that only works correctly if the application layer behaves perfectly is a latent bug** — prefer constraints, checks, and atomic operations at the database level for the highest-risk areas in Section 2 above, over trusting application discipline alone.
 - **Don't design speculative tables/columns for features not yet requested** — the coupon-restriction-fields exception above is deliberate (documented in the spec itself), not a general license to add unused schema.
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.

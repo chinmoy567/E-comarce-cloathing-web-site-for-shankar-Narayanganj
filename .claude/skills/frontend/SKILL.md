@@ -86,3 +86,23 @@ Every indexable storefront page sets its head through the `<x-seo>` component wi
 - **Follow existing project conventions once code exists** — check `resources/views/` layout, existing Blade components, `resources/js/` modules, route names and the `api.js` helper before introducing a new pattern.
 - **Read the design skill before making any visual decision** — colors, spacing, breakpoints, and component specs are already decided; don't improvise them.
 - **A frontend feature that trusts a client-computed price/total/permission is incomplete**, even if it "looks right" in the happy path — verify the backend actually re-validates before calling the feature done.
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.

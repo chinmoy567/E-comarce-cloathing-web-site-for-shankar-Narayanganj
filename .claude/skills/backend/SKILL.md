@@ -85,3 +85,23 @@ See the `security` skill for the full list — the backend-specific highlights: 
 - **Follow existing project conventions once code exists** — grep for the existing pattern before assuming there isn't one; don't introduce a second way of doing something the codebase already does one way.
 - **Validate inputs and enforce business rules at the service/controller layer, not just the DB** — but don't add defensive checks for cases the spec rules out.
 - **A backend feature touching order/payment/shipment status, RBAC, or coupon math ships with tests** (see the `test` skill) — treat it as incomplete otherwise, the same way an unvalidated status transition is incomplete.
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.
