@@ -1,6 +1,8 @@
 @extends('layouts.storefront')
 
-@section('description', 'Frabrilike - clothing and fashion, delivered across Bangladesh.')
+@push('seo')
+    <x-seo description="Frabrilike - clothing and fashion, delivered across Bangladesh." />
+@endpush
 
 @section('content')
     <section class="mx-auto max-w-content px-lg py-3xl">

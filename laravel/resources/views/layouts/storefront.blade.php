@@ -12,9 +12,6 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ page_title($__env->yieldContent('title')) }}</title>
 
-    @hasSection('description')
-        <meta name="description" content="@yield('description')">
-    @endif
     @stack('seo')
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
