@@ -1,0 +1,28 @@
+*.log
+.DS_Store
+# Secrets: every .env file stays local / on the server only.
+.env
+.env.*
+!.env.example
+!.env.testing.example
+.secrets/
+.phpactor.json
+.phpunit.result.cache
+/.fleet
+/.idea
+/.nova
+/.phpunit.cache
+/.vscode
+/.zed
+/auth.json
+/node_modules
+# Built locally with `npm run build` and uploaded with each release (no Node on the server).
+/public/build
+/public/hot
+/public/storage
+/storage/*.key
+/storage/pail
+/vendor
+Homestead.json
+Homestead.yaml
+Thumbs.db
