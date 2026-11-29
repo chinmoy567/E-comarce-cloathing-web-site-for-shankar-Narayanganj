@@ -18,6 +18,9 @@
         <testsuite name="spec06">
             <directory>tests/spec-06-rbac</directory>
         </testsuite>
+        <testsuite name="spec23">
+            <directory>tests/spec-23-conversion</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>
