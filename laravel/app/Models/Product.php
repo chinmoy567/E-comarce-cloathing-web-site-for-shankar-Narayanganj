@@ -57,4 +57,23 @@ class Product extends Model
     {
         return $this->hasMany(ProductImage::class, 'product_id');
     }
+
+    /**
+     * Units on hand across active variants (§5.1: stock is a variant matter). Uses the
+     * `active_stock` aggregate when the list query loaded it, otherwise the loaded variants.
+     */
+    public function totalStock(): int
+    {
+        if (array_key_exists('active_stock', $this->attributes)) {
+            return (int) $this->attributes['active_stock'];
+        }
+
+        return (int) $this->variants->where('is_active', true)->sum('stock_quantity');
+    }
+
+    /** Derived from stock, never stored (§5.1): no out_of_stock column exists. */
+    public function isOutOfStock(): bool
+    {
+        return $this->totalStock() === 0;
+    }
 }
