@@ -22,3 +22,8 @@
         @apply outline-2 outline-offset-2 outline-primary;
     }
 }
+
+/* Alpine hides x-cloak elements until it has started. */
+[x-cloak] {
+    display: none !important;
+}

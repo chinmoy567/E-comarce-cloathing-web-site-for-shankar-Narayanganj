@@ -2,9 +2,12 @@
 
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\AuthController;
+use App\Http\Controllers\Admin\CategoryImageController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\ManagerController;
 use App\Http\Controllers\Admin\PermissionCatalogueController;
+use App\Http\Controllers\Admin\PrivateFileUrlController;
+use App\Http\Controllers\Admin\ProductImageController;
 use App\Http\Middleware\EnsureActiveStaff;
 use App\Http\Middleware\RequirePasswordChanged;
 use App\Http\Middleware\UseAdminGuard;
@@ -51,6 +54,19 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         Route::post('managers/{manager}/reactivate', [ManagerController::class, 'reactivate'])->middleware('can:user.manager.update')->name('managers.reactivate');
         Route::delete('managers/{manager}', [ManagerController::class, 'destroy'])->middleware('can:user.manager.delete')->name('managers.destroy');
         Route::put('managers/{manager}/permissions', [ManagerController::class, 'setPermissions'])->middleware('can:permission.assign')->name('managers.permissions');
+
+        // Images (spec 06). Upload routes get their own body limit via frabrilike.request.large_body_paths.
+        Route::get('catalogue/products/{product}/images', [ProductImageController::class, 'index'])->middleware('can:product.update')->name('catalogue.products.images.manage');
+        Route::post('catalogue/products/{product}/images', [ProductImageController::class, 'store'])->middleware('can:product.image.manage')->name('catalogue.products.images.store');
+        Route::patch('catalogue/products/{product}/images/order', [ProductImageController::class, 'reorder'])->middleware('can:product.image.manage')->name('catalogue.products.images.reorder');
+        Route::patch('catalogue/images/{image}', [ProductImageController::class, 'update'])->middleware('can:product.image.manage')->name('catalogue.images.update');
+        Route::post('catalogue/images/{image}/primary', [ProductImageController::class, 'primary'])->middleware('can:product.image.manage')->name('catalogue.images.primary');
+        Route::delete('catalogue/images/{image}', [ProductImageController::class, 'destroy'])->middleware('can:product.image.manage')->name('catalogue.images.destroy');
+        Route::post('catalogue/categories/{category}/image', [CategoryImageController::class, 'store'])->middleware('can:category.manage')->name('catalogue.categories.image.store');
+        Route::delete('catalogue/categories/{category}/image', [CategoryImageController::class, 'destroy'])->middleware('can:category.manage')->name('catalogue.categories.image.destroy');
+
+        // Private files: the permission depends on the file's owner, so it is checked inside the controller.
+        Route::get('storage/private/{objectId}/url', PrivateFileUrlController::class)->whereUuid('objectId')->name('storage.private.url');
 
         Route::get('audit-logs', [AuditLogController::class, 'index'])->middleware('can:audit.view')->defaults('lists', true)->name('audit-logs.index');
     });
