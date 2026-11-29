@@ -13,3 +13,16 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+
+  # Laravel app (spec 04, §11.9): PHP packages and the build-time npm packages.
+  - package-ecosystem: composer
+    directory: "/laravel"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: npm
+    directory: "/laravel"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10

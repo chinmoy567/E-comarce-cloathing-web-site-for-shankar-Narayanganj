@@ -9,7 +9,9 @@ use App\Http\Requests\Admin\ChangePasswordRequest;
 use App\Services\Audit\AuditLogger;
 use App\Services\Auth\PermissionService;
 use App\Services\Auth\StaffSessions;
+use App\Services\Auth\LoginThrottle;
 use App\Services\Staff\UserService;
+use App\Support\RateLimits;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,6 +27,7 @@ final class AuthController extends Controller
         private readonly UserService $users,
         private readonly AuditLogger $audit,
         private readonly PermissionService $permissions,
+        private readonly LoginThrottle $loginThrottle,
     ) {}
 
     public function showLogin(): View
@@ -58,6 +61,7 @@ final class AuthController extends Controller
         // A new session id at login, so an id known before login never becomes a signed-in one.
         $request->session()->regenerate();
         $this->sessions->markLogin($request);
+        $this->loginThrottle->clearAccount('admin-login', RateLimits::counterKeys('admin-login', $request));
 
         $user = $request->user('admin');
         $this->users->update($user->id, ['last_login_at' => now()]);

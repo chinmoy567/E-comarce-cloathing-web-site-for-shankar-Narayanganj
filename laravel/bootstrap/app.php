@@ -2,6 +2,7 @@
 
 use App\Exceptions\ErrorResponder;
 use App\Http\Middleware\AssignRequestId;
+use App\Http\Middleware\EnforceLockout;
 use App\Http\Middleware\LimitRequestBody;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
@@ -15,6 +16,7 @@ use Illuminate\Foundation\Http\Middleware\ValidatePostSize;
 use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -36,6 +38,8 @@ return Application::configure(basePath: dirname(__DIR__))
             TrustProxies::class,
             AssignRequestId::class,
             SecurityHeaders::class,
+            // Baseline per-IP ceiling for every request, including paths that match no route (spec 04, §11.4).
+            ThrottleRequests::class.':public-ceiling',
             LimitRequestBody::class,
             HandleCors::class,
             PreventRequestsDuringMaintenance::class,
@@ -45,7 +49,8 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         // web: EncryptCookies -> StartSession -> ShareErrorsFromSession -> ValidateCsrfToken (Laravel default).
-        // Rate limiters for web and api groups are appended here by spec 04.
+        // Spec 04: `lockout:<limiter>` (back-off) runs just before `throttle:<limiter>` on a route.
+        $middleware->alias(['lockout' => EnforceLockout::class]);
 
         // Signed-out staff go to the back-office login, signed-in staff skip it.
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.login') : url('/'));

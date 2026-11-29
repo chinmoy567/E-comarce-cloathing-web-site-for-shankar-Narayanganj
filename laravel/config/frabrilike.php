@@ -36,6 +36,28 @@ return [
         'session_absolute_minutes' => (int) env('ADMIN_SESSION_ABSOLUTE_MINUTES', 10080),
     ],
 
+    /*
+    | Spec 04: rate limits (11-security-hardening §11.3). Every number is env-driven.
+    | max = attempts per `minutes` for one account/identifier; ip_max = attempts per
+    | `minutes` from one source IP across identifiers. backoff = after a limit is hit the
+    | lockout doubles for each consecutive hit (reset on success), up to backoff_max_minutes.
+    */
+    'rate_limits' => [
+        'backoff_max_minutes' => (int) env('RL_BACKOFF_MAX_MINUTES', 60),
+
+        'customer-login' => ['max' => (int) env('RL_CUSTOMER_LOGIN_MAX', 5), 'ip_max' => (int) env('RL_CUSTOMER_LOGIN_IP_MAX', 20), 'minutes' => (int) env('RL_CUSTOMER_LOGIN_MINUTES', 15), 'backoff' => true],
+        'admin-login' => ['max' => (int) env('RL_ADMIN_LOGIN_MAX', 5), 'ip_max' => (int) env('RL_ADMIN_LOGIN_IP_MAX', 20), 'minutes' => (int) env('RL_ADMIN_LOGIN_MINUTES', 15), 'backoff' => true],
+        'otp-request' => ['max' => (int) env('RL_OTP_REQUEST_MAX', 3), 'ip_max' => (int) env('RL_OTP_REQUEST_IP_MAX', 10), 'minutes' => (int) env('RL_OTP_REQUEST_MINUTES', 15)],
+        'otp-verify' => ['max' => (int) env('RL_OTP_VERIFY_MAX', 5), 'ip_max' => (int) env('RL_OTP_VERIFY_IP_MAX', 20), 'minutes' => (int) env('RL_OTP_VERIFY_MINUTES', 15)],
+        'registration' => ['ip_max' => (int) env('RL_REGISTRATION_MAX', 5), 'minutes' => (int) env('RL_REGISTRATION_MINUTES', 60)],
+        'guest-order-lookup' => ['max' => (int) env('RL_GUEST_LOOKUP_MAX', 5), 'ip_max' => (int) env('RL_GUEST_LOOKUP_IP_MAX', 20), 'minutes' => (int) env('RL_GUEST_LOOKUP_MINUTES', 15), 'backoff' => true, 'lockout_minutes' => (int) env('RL_GUEST_LOOKUP_LOCKOUT_MINUTES', 30)],
+        'track-order' => ['max' => (int) env('RL_TRACK_ORDER_MAX', 10), 'ip_max' => (int) env('RL_TRACK_ORDER_IP_MAX', 30), 'minutes' => (int) env('RL_TRACK_ORDER_MINUTES', 15)],
+        'coupon-validate' => ['max' => (int) env('RL_COUPON_VALIDATE_MAX', 10), 'ip_max' => (int) env('RL_COUPON_VALIDATE_IP_MAX', 30), 'minutes' => (int) env('RL_COUPON_VALIDATE_MINUTES', 10)],
+        'risk-check' => ['max' => (int) env('RL_RISK_CHECK_MAX', 3), 'ip_max' => (int) env('RL_RISK_CHECK_ACTOR_MAX', 20), 'minutes' => (int) env('RL_RISK_CHECK_MINUTES', 15)],
+        'auth-ceiling' => ['max' => (int) env('RL_AUTH_CEILING_MAX', 100), 'minutes' => 1],
+        'public-ceiling' => ['ip_max' => (int) env('RL_PUBLIC_CEILING_MAX', 60), 'minutes' => 1],
+    ],
+
     'pagination' => [
         'default_page_size' => 20,
         'max_page_size' => 100,

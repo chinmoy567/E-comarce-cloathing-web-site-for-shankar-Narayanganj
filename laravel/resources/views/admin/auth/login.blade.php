@@ -7,7 +7,8 @@
         <h1 class="text-2xl font-bold text-text-primary">Sign in</h1>
         <p class="mt-sm text-sm text-text-secondary">Back office for {{ config('site.name') }} staff.</p>
 
-        <form method="POST" action="{{ route('admin.login.store') }}" x-data="submitOnce" x-on:submit="start"
+        <form method="POST" action="{{ route('admin.login.store') }}" x-data="{{ isset($retryAfter) ? 'rateLimited' : 'submitOnce' }}" x-on:submit="start"
+              @isset($retryAfter) data-retry-after="{{ (int) $retryAfter }}" @endisset
               class="mt-2xl space-y-lg rounded border border-border bg-white p-lg">
             @csrf
 
@@ -30,7 +31,11 @@
                 @error('password')<p class="mt-xs text-sm text-error">{{ $message }}</p>@enderror
             </div>
 
-            <button type="submit" x-bind:disabled="busy"
+            @isset($retryAfter)
+                <p class="text-sm text-text-secondary" x-show="locked" aria-live="polite">You can try again in <span x-text="label"></span>.</p>
+            @endisset
+
+            <button type="submit" x-bind:disabled="blocked"
                     class="inline-flex min-h-11 w-full items-center justify-center rounded bg-primary px-lg font-semibold text-white hover:bg-primary-hover active:bg-primary-active disabled:opacity-60">
                 Sign in
             </button>

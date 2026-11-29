@@ -42,7 +42,7 @@ final class ErrorResponder
     /** Returns null for web requests Laravel should render itself (redirects, error views). */
     public function render(Throwable $e, Request $request): ?Response
     {
-        if (self::isApi($request)) {
+        if (self::isApi($request) || $request->expectsJson()) {
             return $this->renderJson($e, $request);
         }
 

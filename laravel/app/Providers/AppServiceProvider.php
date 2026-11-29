@@ -6,6 +6,7 @@ use App\Auth\RoleScopedUserProvider;
 use App\Enums\PermissionKey;
 use App\Models\User;
 use App\Services\Auth\PermissionService;
+use App\Support\RateLimits;
 use App\Support\RequiredConfig;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -26,6 +27,10 @@ class AppServiceProvider extends ServiceProvider
         if (! RequiredConfig::shouldSkip($this->app->runningInConsole(), $_SERVER['argv'] ?? [])) {
             RequiredConfig::check();
         }
+
+        // Named rate limiters (spec 04), mounted as throttle:<name>.
+        RateLimits::register();
+        RateLimits::warnIfUnsafeStore();
 
         // The `role_scoped` user provider behind the admin and customer guards (spec 03).
         Auth::provider('role_scoped', fn ($app, array $config) => new RoleScopedUserProvider(

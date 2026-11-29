@@ -53,3 +53,30 @@ jobs:
 
       - name: Lint
         run: npm run lint --workspace frontend
+
+  laravel-audit:
+    name: Laravel — dependency audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: laravel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: laravel/package-lock.json
+
+      # 11-security-hardening §11.9 / spec 04 acceptance 16: a known advisory fails the build.
+      - name: composer audit
+        run: composer audit
+
+      - name: npm audit (high/critical, build-time packages only)
+        run: npm ci && npm audit --audit-level=high

@@ -26,6 +26,9 @@ class SecurityHeaders
         $headers->set('X-Frame-Options', 'DENY');
         $headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $headers->remove('X-Powered-By');
+        // Limit counters would tell an attacker exactly how much budget is left (spec 04, §11.2).
+        $headers->remove('X-RateLimit-Limit');
+        $headers->remove('X-RateLimit-Remaining');
 
         // Local debug error pages use inline styles/scripts; production never shows them.
         if (! (config('app.debug') && $response->getStatusCode() >= 500)) {

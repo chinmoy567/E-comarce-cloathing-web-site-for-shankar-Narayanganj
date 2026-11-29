@@ -8,6 +8,7 @@ Pest tests, organized by spec (CLAUDE.md §10). Each folder is a `<testsuite>` i
 | `shared/` | `shared` | Foundation (spec 01): migrations, health endpoint, error envelope and hygiene, strict Form Requests, pagination, body limit, CORS, CSRF, security headers, log redaction, layouts. Spec 02: enum parity, CustomerService (+ concurrency), UserService, transactions. Step 3: geography schema and seed |
 | `spec-01-auth/` | `spec01` | Spec 02 identity constraints (raw SQL: role CHECK, role shape, phone uniques and format, single system admin, address discriminators) and the phone normalizer |
 | `spec-03-audit/` | `spec03` | Spec 02 append-only audit log (AuditLogger, AuditLog model, securityEvents scope). Step 5: the `/admin/audit-logs` page (`AuditLogPageTest`) |
+| `spec-04-security/` | `spec04` | Step 6 (spec 04): named rate limiters and back-off (`RateLimitTest`), `UploadValidator`, `HtmlSanitizer`, `SafeHttp`, `StorefrontOrHttpsUrl` rule, pagination registry, HTTPS/headers baseline |
 | `spec-05-catalogue/` | `spec05` | Spec 05 catalogue constraints (stock never negative, no stored OUT_OF_STOCK, compare-at price, category and attribute delete guards) |
 | `spec-06-rbac/` | `spec06` | Spec 02 permission catalogue seed (§5.18 matrix) and PermissionService grants (+ concurrency). Step 5 (spec 03): the matrix through real gates (`RbacMatrixTest`), `ManagerServiceTest`, Manager pages over HTTP (`ManagerPagesTest`), back-office login, guards, sessions (`AdminAuthTest`) |
 | `spec-07-order-state-machine/` | `spec07` | Spec 12 status-write guard triggers (raw status writes refused outside the transition context) |
@@ -38,6 +39,12 @@ The old Vitest suites in `../backend/tests/` are the checklist of cases to port.
 | `spec-03-audit/audit.repository.test.ts` | `spec-03-audit/AuditLoggerTest` | |
 | `spec-03-audit/auditLogs.api.test.ts` | `spec-03-audit/AuditLogPageTest` | |
 | `spec-06-rbac/managers.service.test.ts` | `spec-06-rbac/ManagerServiceTest` | |
+| `spec-04-security/rateLimit.api.test.ts` | `spec-04-security/RateLimitTest` | Counters live in the database cache store; the Express in-memory limiter cases become composite-key, back-off and shared-store cases. |
+| `spec-04-security/uploadValidation.test.ts` | `spec-04-security/UploadValidatorTest` | |
+| `spec-04-security/sanitizeHtml.test.ts` | `spec-04-security/HtmlSanitizerTest` | |
+| `spec-04-security/securityHeaders.test.ts` | `shared/SecurityHeadersTest`, `spec-04-security/HardeningBaselineTest` | |
+| `spec-04-security/paginationRegistry.invariants.test.ts` | `spec-04-security/PaginationRegistryTest` | Walks `Route::getRoutes()` for `lists` routes instead of the Express router. |
+| `spec-04-security/adminHttpSurface.invariants.test.ts` | `spec-04-security/PaginationRegistryTest` (reset-route case) | The role-field and is_system_admin source scans are covered by `ManagerServiceTest` / `UserServiceTest`. |
 | `spec-06-rbac/managers.api.test.ts`, `rbacMatrix.test.ts`, `requirePermission.test.ts` | `spec-06-rbac/ManagerPagesTest`, `RbacMatrixTest`, `AdminAuthTest` | Pages and gates replace the JSON API and `requirePermission`. |
 | `spec-06-rbac/permissions.service.test.ts` | `spec-06-rbac/RbacMatrixTest` | |
 | `shared/resetAdminPassword.script.test.ts` | `shared/SystemAdminTest` | Also covers `SystemAdminSeeder` and `StrongPassword`. |

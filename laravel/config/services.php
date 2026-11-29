@@ -18,6 +18,10 @@ return [
         'key' => env('POSTMARK_API_KEY'),
     ],
 
+    // Spec 04: hosts SafeHttp may call (the providers' API hosts, comma separated, e.g.
+    // "api-hermes.pathao.com,portal.packzy.com,graph.facebook.com"). Each provider spec adds its own.
+    'outbound_hosts' => array_filter(array_map('trim', explode(',', (string) env('OUTBOUND_HOSTS', '')))),
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],
