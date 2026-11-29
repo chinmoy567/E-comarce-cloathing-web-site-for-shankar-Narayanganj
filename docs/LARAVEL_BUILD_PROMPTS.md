@@ -863,7 +863,7 @@ pass, the browser check passed, and everything is pushed.
 - [ ] Step 4: Data import tools (spec 23 §5)
 - [x] Step 5: Admin login, RBAC, Manager accounts (spec 03) — 689 tests pass, browser check passed (phone-width not measurable in this browser), pushed (5917e37)
 - [x] Step 6: Rate limiting and security (spec 04) — 779 tests pass, browser check passed, pushed
-- [ ] Step 7: File storage and uploads (spec 06)
+- [x] Step 7: File storage and uploads (spec 06) — 861 tests pass, browser check passed, pushed (9c769f3)
 - [ ] Step 8: Customer accounts (spec 08)
 - [ ] Step 9: Catalogue admin (spec 05)
 - [ ] Step 10: Storefront, SEO, WhatsApp (specs 07, 19)
