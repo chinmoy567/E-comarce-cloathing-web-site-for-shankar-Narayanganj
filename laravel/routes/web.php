@@ -3,7 +3,11 @@
 use App\Http\Controllers\PrivateFileController;
 use App\Http\Controllers\Storefront\AccountController;
 use App\Http\Controllers\Storefront\AuthController;
+use App\Http\Controllers\Storefront\CatalogueController;
 use App\Http\Controllers\Storefront\HomeController;
+use App\Http\Controllers\Storefront\ProductController;
+use App\Http\Controllers\Storefront\RobotsController;
+use App\Http\Controllers\Storefront\SitemapController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -11,7 +15,17 @@ use Illuminate\Support\Facades\Route;
 | Back-office pages go in routes/admin.php (spec 03).
 */
 
-Route::get('/', HomeController::class)->name('home');
+Route::get('/', HomeController::class)->middleware('cache.header:browser')->name('home');
+
+// Public catalogue (spec 07). No account needed; every page reads through PublicProductService.
+Route::middleware('cache.header:browser')->name('storefront.')->group(function () {
+    Route::get('products', [CatalogueController::class, 'products'])->name('products');
+    Route::get('category/{slug}', [CatalogueController::class, 'category'])->where('slug', '[a-z0-9-]+')->name('category');
+    Route::get('product/{slug}', [ProductController::class, 'show'])->where('slug', '[a-z0-9-]+')->name('product');
+    Route::get('search', [CatalogueController::class, 'search'])->name('search');
+});
+Route::get('sitemap.xml', SitemapController::class)->middleware('cache.header:shared')->name('sitemap');
+Route::get('robots.txt', RobotsController::class)->middleware('cache.header:shared')->name('robots');
 
 // Private files (payment screenshots, spec 06): only through a signed, expiring link.
 Route::get('files/private/{objectId}', PrivateFileController::class)->whereUuid('objectId')->middleware('signed')->name('files.private');

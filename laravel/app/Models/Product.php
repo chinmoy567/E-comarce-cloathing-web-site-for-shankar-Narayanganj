@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
@@ -41,6 +42,28 @@ class Product extends Model
             'created_at' => 'immutable_datetime',
             'updated_at' => 'immutable_datetime',
         ];
+    }
+
+    /**
+     * The one definition of "visible on the storefront" (spec 07): an ACTIVE product, in an ACTIVE
+     * category whose parent (if any) is ACTIVE, with at least one ACTIVE variant. Out-of-stock
+     * products stay visible (§5.1). Every public page, the JSON routes and the sitemap use this.
+     *
+     * @param  Builder<Product>  $query
+     */
+    public function scopeVisibleOnStorefront(Builder $query): void
+    {
+        $query->where('products.status', ProductStatus::ACTIVE->value)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('categories as c')
+                ->whereColumn('c.id', 'products.category_id')
+                ->where('c.status', ProductStatus::ACTIVE->value)
+                ->where(fn ($w) => $w->whereNull('c.parent_id')->orWhereExists(
+                    fn ($p) => $p->selectRaw('1')->from('categories as pc')
+                        ->whereColumn('pc.id', 'c.parent_id')
+                        ->where('pc.status', ProductStatus::ACTIVE->value))))
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('product_variants as v')
+                ->whereColumn('v.product_id', 'products.id')
+                ->where('v.is_active', true));
     }
 
     public function category(): BelongsTo

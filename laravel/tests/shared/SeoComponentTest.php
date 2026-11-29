@@ -13,7 +13,7 @@ it('puts the canonical URL on the canonical origin, not the request host', funct
         ->assertSee('<link rel="canonical" href="https://frabrilike.com">', false)
         ->assertSee('<meta property="og:site_name" content="Frabrilike">', false)
         ->assertSee('<meta property="og:url" content="https://frabrilike.com">', false)
-        ->assertSee('<meta name="description" content="Frabrilike - clothing and fashion, delivered across Bangladesh.">', false)
+        ->assertSee('<meta name="description" content="Shop clothing and fashion at Frabrilike. Cash on delivery and fast delivery across Bangladesh.">', false)
         ->assertDontSee('rel="canonical" href="http://staging.example.test', false);
 });
 
@@ -26,5 +26,5 @@ it('renders the description once and escapes it', function () {
 
 it('adds noindex only when asked', function () {
     expect((string) $this->blade('<x-seo />'))->not->toContain('noindex')
-        ->and((string) $this->blade('<x-seo :noindex="true" />'))->toContain('noindex, nofollow');
+        ->and((string) $this->blade('<x-seo :noindex="true" />'))->toContain('noindex, follow');
 });

@@ -24,3 +24,11 @@ if (! function_exists('page_title')) {
         return SiteUrl::title($title);
     }
 }
+
+if (! function_exists('format_bdt')) {
+    /** The one price format for every display: "৳ 1,500.00" (design skill; spec 07 assumption 7). */
+    function format_bdt(string|int|float|null $amount): string
+    {
+        return '৳ '.number_format((float) $amount, 2, '.', ',');
+    }
+}

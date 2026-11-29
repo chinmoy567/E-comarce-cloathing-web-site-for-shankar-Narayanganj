@@ -10,14 +10,15 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ page_title($__env->yieldContent('title')) }}</title>
+    {{-- @section('title', $x) is already escaped once; decode it so {{ }} does not escape it twice (Men&#039;s). --}}
+    <title>{{ page_title(html_entity_decode($__env->yieldContent('title'), ENT_QUOTES)) }}</title>
 
     @stack('seo')
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @stack('pixel')
 </head>
-<body class="flex min-h-screen flex-col bg-background">
+<body class="flex min-h-screen flex-col bg-background pb-14 md:pb-0">
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-lg focus:top-lg focus:rounded focus:bg-white focus:px-lg focus:py-sm">Skip to content</a>
 
     @include('partials.storefront-header')

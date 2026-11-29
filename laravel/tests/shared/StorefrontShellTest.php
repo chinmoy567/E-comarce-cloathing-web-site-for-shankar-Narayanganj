@@ -1,6 +1,5 @@
 <?php
 
-use App\Services\HealthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
@@ -8,23 +7,15 @@ use Illuminate\Support\Facades\Route;
 uses(RefreshDatabase::class);
 
 // Spec 01 frontend work and acceptance criteria 9-10.
-it('renders the placeholder home page with the Frabrilike identity', function () {
+it('renders the interim home page with the Frabrilike identity', function () {
     $this->get('/')
         ->assertOk()
         ->assertSee('<html lang="en">', false)
-        ->assertSee('<title>Frabrilike</title>', false)
+        ->assertSee('<title>Clothing and fashion in Bangladesh | Frabrilike</title>', false)
         ->assertSee('<meta name="viewport" content="width=device-width, initial-scale=1">', false)
         ->assertSee('<meta name="csrf-token"', false)
-        ->assertSee('Welcome to Frabrilike')
-        ->assertSee('All systems are running.')
+        ->assertSee('Clothing and fashion, delivered across Bangladesh.')
         ->assertDontSee('Laravel');
-});
-
-it('shows a rendered error message when the database is unavailable', function () {
-    $this->mock(HealthService::class)->shouldReceive('check')
-        ->andReturn(['status' => 'ok', 'uptimeSeconds' => 0, 'database' => 'unavailable']);
-
-    $this->get('/')->assertOk()->assertSee('We are having trouble connecting right now.');
 });
 
 it('renders the 404 page for an unknown web address', function () {

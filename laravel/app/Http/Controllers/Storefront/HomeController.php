@@ -3,14 +3,17 @@
 namespace App\Http\Controllers\Storefront;
 
 use App\Http\Controllers\Controller;
-use App\Services\HealthService;
+use App\Services\Catalogue\PublicProductService;
 use Illuminate\View\View;
 
-/** Placeholder home page until the storefront (spec 07) and homepage CMS (spec 17). */
+/** Interim landing page (spec 07 assumption 6): categories and featured products. Replaced by the CMS homepage in spec 17. */
 class HomeController extends Controller
 {
-    public function __invoke(HealthService $health): View
+    public function __invoke(PublicProductService $catalogue): View
     {
-        return view('storefront.placeholder', ['health' => $health->check()]);
+        return view('storefront.home', [
+            'categories' => $catalogue->categoryTree(),
+            'featured' => $catalogue->featured(8),
+        ]);
     }
 }

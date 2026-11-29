@@ -176,4 +176,138 @@ Alpine.data('imageUploader', () => ({
     },
 }));
 
+// Storefront (spec 07). All of these only improve the interface; the server renders the real state
+// and decides prices, stock and visibility. Every page still works with JavaScript off.
+
+// Mobile menu drawer.
+Alpine.data('navDrawer', () => ({
+    open: false,
+    toggle() {
+        this.open = !this.open;
+    },
+    close() {
+        this.open = false;
+    },
+}));
+
+// A collapsible panel (the product filters). The sort select submits the form when it changes.
+Alpine.data('disclosure', () => ({
+    open: false,
+    toggle() {
+        this.open = !this.open;
+    },
+    submit() {
+        this.$root.requestSubmit();
+    },
+}));
+
+// Product gallery: CSS scroll-snap does the swiping; this only keeps the indicator dots in step.
+Alpine.data('gallery', () => ({
+    onScroll() {
+        const track = this.$refs.track;
+        const index = Math.round(track.scrollLeft / track.clientWidth);
+        this.$root.querySelectorAll('[data-dot]').forEach((dot, i) => {
+            const on = i === index;
+            dot.classList.toggle('bg-primary', on);
+            dot.classList.toggle('bg-border', !on);
+            if (on) dot.setAttribute('aria-current', 'true');
+            else dot.removeAttribute('aria-current');
+        });
+    },
+}));
+
+// Variant picker (spec 07, spec 19). Works on server-rendered option buttons and the server's variant list:
+// disables combinations that have no active variant, shows the chosen variant's price and stock state, and
+// swaps the WhatsApp link for the one the server built for that variant. It never computes a price or a
+// stock number and never builds a wa.me URL: it only picks values the server already sent.
+Alpine.data('variantSelector', () => ({
+    variants: [],
+    links: { default: null, variants: {} },
+    attributeCount: 0,
+    selected: {},
+    defaults: {},
+    init() {
+        const d = this.$el.dataset;
+        this.variants = JSON.parse(d.variants || '[]');
+        this.links = JSON.parse(d.links || '{"default":null,"variants":{}}');
+        this.attributeCount = parseInt(d.attributeCount || '0', 10);
+        const price = this.$el.querySelector('[data-price]');
+        const compare = this.$el.querySelector('[data-compare-at]');
+        const stock = this.$el.querySelector('[data-stock]');
+        this.defaults = {
+            price: price ? price.textContent : '',
+            compare: compare ? compare.textContent : '',
+            stock: stock ? stock.textContent : '',
+            stockOut: stock ? stock.dataset.out === '1' : false,
+        };
+        this.render();
+    },
+    options() {
+        return this.$el.querySelectorAll('[data-option]');
+    },
+    matches(variant, ignoreAttribute) {
+        return Object.entries(this.selected).every(
+            ([attribute, value]) => attribute === ignoreAttribute || variant.attributeValueIds.includes(value),
+        );
+    },
+    available(button) {
+        const { attribute, value } = button.dataset;
+        return this.variants.some((v) => v.attributeValueIds.includes(value) && this.matches(v, attribute));
+    },
+    pick(event) {
+        const button = event.currentTarget;
+        if (button.disabled) return;
+        const { attribute, value } = button.dataset;
+        if (this.selected[attribute] === value) delete this.selected[attribute];
+        else this.selected[attribute] = value;
+        this.render();
+    },
+    current() {
+        if (this.attributeCount === 0) return this.variants[0] || null;
+        if (Object.keys(this.selected).length !== this.attributeCount) return null;
+        return this.variants.find((v) => this.matches(v, null)) || null;
+    },
+    render() {
+        // A choice that the other choices have made impossible is dropped.
+        this.options().forEach((b) => {
+            if (this.selected[b.dataset.attribute] === b.dataset.value && !this.available(b)) delete this.selected[b.dataset.attribute];
+        });
+        this.options().forEach((b) => {
+            const on = this.selected[b.dataset.attribute] === b.dataset.value;
+            const ok = this.available(b);
+            b.disabled = !ok;
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            b.classList.toggle('bg-primary', on);
+            b.classList.toggle('text-white', on);
+            b.classList.toggle('bg-white', !on);
+            b.classList.toggle('text-primary', !on);
+            b.classList.toggle('opacity-40', !ok);
+            b.classList.toggle('cursor-not-allowed', !ok);
+            b.classList.toggle('line-through', !ok);
+        });
+
+        const variant = this.current();
+        const price = this.$el.querySelector('[data-price]');
+        const compare = this.$el.querySelector('[data-compare-at]');
+        const stock = this.$el.querySelector('[data-stock]');
+        if (price) price.textContent = variant ? variant.priceLabel : this.defaults.price;
+        if (compare) {
+            const text = variant ? variant.compareAtLabel : this.defaults.compare;
+            compare.textContent = text || '';
+            compare.hidden = !text;
+        }
+        if (stock) {
+            const out = variant ? variant.isOutOfStock : this.defaults.stockOut;
+            stock.textContent = variant ? (out ? 'Out of stock' : 'In stock') : this.defaults.stock;
+            stock.classList.toggle('text-error', out);
+            stock.classList.toggle('text-accent', !out);
+        }
+        const chat = this.$el.querySelector('[data-whatsapp]');
+        if (chat) {
+            const href = (variant && this.links.variants[variant.id]) || this.links.default;
+            if (href) chat.setAttribute('href', href);
+        }
+    },
+}));
+
 Alpine.start();

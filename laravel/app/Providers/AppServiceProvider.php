@@ -4,7 +4,13 @@ namespace App\Providers;
 
 use App\Auth\RoleScopedUserProvider;
 use App\Enums\PermissionKey;
+use App\Models\Category;
+use App\Models\Product;
+use App\Models\ProductAttribute;
+use App\Models\ProductAttributeValue;
+use App\Models\ProductVariant;
 use App\Models\User;
+use App\Services\Catalogue\PublicProductService;
 use App\Services\Auth\PermissionService;
 use App\Support\RateLimits;
 use App\Support\RequiredConfig;
@@ -54,6 +60,13 @@ class AppServiceProvider extends ServiceProvider
                 'permissions' => app(PermissionService::class)->effectiveKeys($user),
             ]);
         });
+
+        // The cached category tree, filter facets and sitemap follow every catalogue edit (spec 07).
+        foreach ([Category::class, Product::class, ProductVariant::class, ProductAttribute::class, ProductAttributeValue::class] as $model) {
+            foreach (['saved', 'deleted'] as $event) {
+                $model::$event(fn () => PublicProductService::forgetCaches());
+            }
+        }
 
         // Production URLs are always HTTPS (.htaccess also redirects http -> https).
         if ($this->app->isProduction()) {

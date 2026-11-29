@@ -2,6 +2,7 @@
 
 use App\Exceptions\ErrorResponder;
 use App\Http\Middleware\AssignRequestId;
+use App\Http\Middleware\CacheControlHeader;
 use App\Http\Middleware\EnforceLockout;
 use App\Http\Middleware\LimitRequestBody;
 use App\Http\Middleware\SecurityHeaders;
@@ -51,7 +52,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // web: EncryptCookies -> StartSession -> ShareErrorsFromSession -> ValidateCsrfToken (Laravel default).
         // Spec 04: `lockout:<limiter>` (back-off) runs just before `throttle:<limiter>` on a route.
-        $middleware->alias(['lockout' => EnforceLockout::class]);
+        $middleware->alias(['lockout' => EnforceLockout::class, 'cache.header' => CacheControlHeader::class]);
 
         // Storefront routes use the customer guard by default; /admin routes switch to `admin` (UseAdminGuard).
         $middleware->web(append: [UseCustomerGuard::class]);

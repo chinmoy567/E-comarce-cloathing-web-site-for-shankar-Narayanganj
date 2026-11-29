@@ -13,6 +13,12 @@ final class SiteUrl
         return $path === '' ? $base : $base.'/'.$path;
     }
 
+    /** An absolute URL for a stored path: a full URL is kept, a site path gets the canonical origin. */
+    public static function absolute(string $urlOrPath): string
+    {
+        return str_starts_with($urlOrPath, 'http') ? $urlOrPath : self::to($urlOrPath);
+    }
+
     public static function title(?string $title = null): string
     {
         $name = (string) config('site.name');
