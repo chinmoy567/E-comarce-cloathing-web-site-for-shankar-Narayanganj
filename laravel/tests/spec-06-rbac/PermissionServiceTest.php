@@ -70,7 +70,7 @@ describe('grant', function () {
         } catch (ValidationFailed $e) {
             expect($e->clientCode())->toBe('UNKNOWN_PERMISSION')->and($e->status())->toBe(400);
         }
-        expect(DB::table('user_permissions')->count())->toBe(0);
+        expect(DB::table('user_permissions')->where('user_id', $this->manager->id)->count())->toBe(0);
     });
 
     it('rejects a grant to a user that does not exist (foreign key)', function () {

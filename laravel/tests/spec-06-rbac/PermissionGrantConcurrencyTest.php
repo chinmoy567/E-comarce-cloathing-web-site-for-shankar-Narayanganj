@@ -28,7 +28,10 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    DB::table('users')->whereIn('id', [$this->managerId, $this->adminId])->delete();
+    $ids = [$this->managerId, $this->adminId];
+    // Grants first: granted_by references the Admin without a cascade.
+    DB::table('user_permissions')->whereIn('user_id', $ids)->orWhereIn('granted_by', $ids)->delete();
+    DB::table('users')->whereIn('id', $ids)->delete();
 });
 
 it('leaves exactly one row when the same key is granted concurrently', function () {
