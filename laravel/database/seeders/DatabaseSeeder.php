@@ -8,10 +8,18 @@ class DatabaseSeeder extends Seeder
 {
     /**
      * Reference data only. Every seeder must be idempotent (safe to run twice).
-     * Couriers, geography and the system admin are added by later specs.
+     * The permission catalogue, couriers and shipping zones are also seeded by
+     * their migrations, so `migrate` alone has them; geography is loaded only
+     * here, because the dataset is re-published upstream. The system admin is
+     * added by spec 03.
      */
     public function run(): void
     {
-        $this->call(PermissionSeeder::class);
+        $this->call([
+            PermissionSeeder::class,
+            GeographySeeder::class,
+            CourierSeeder::class,
+            ShippingZoneSeeder::class,
+        ]);
     }
 }

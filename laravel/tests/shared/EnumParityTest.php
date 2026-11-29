@@ -3,7 +3,32 @@
 use App\Enums\AccountType;
 use App\Enums\ActorType;
 use App\Enums\AreaUnitType;
+use App\Enums\AttributeType;
+use App\Enums\CartStatus;
+use App\Enums\CmsStatus;
+use App\Enums\CouponStatus;
+use App\Enums\CourierOperation;
+use App\Enums\CustomerEligibility;
+use App\Enums\DiscountType;
+use App\Enums\GeoLevel;
+use App\Enums\MetaEventStatus;
+use App\Enums\OrderStatus;
+use App\Enums\OtpPurpose;
+use App\Enums\PaymentMethod;
+use App\Enums\PaymentStatus;
 use App\Enums\PermissionTier;
+use App\Enums\ProductEligibility;
+use App\Enums\ProductStatus;
+use App\Enums\ReportExportStatus;
+use App\Enums\ReportName;
+use App\Enums\RiskLevel;
+use App\Enums\SectionType;
+use App\Enums\ShipmentStatus;
+use App\Enums\ShippingStrategy;
+use App\Enums\StatusField;
+use App\Enums\StorageVisibility;
+use App\Enums\SyncSkipReason;
+use App\Enums\SyncSource;
 use App\Enums\UserRole;
 use App\Enums\WardUnitType;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -28,6 +53,39 @@ const ENUM_MIRRORS = [
     'permissions_admin_tier_check' => PermissionTier::class,
     'permissions_manager_tier_check' => PermissionTier::class,
     'audit_logs_actor_type_check' => ActorType::class,
+    // Step 3: the rest of the schema.
+    'categories_status_check' => ProductStatus::class,
+    'products_status_check' => ProductStatus::class,
+    'product_attributes_type_check' => AttributeType::class,
+    'storage_objects_visibility_check' => StorageVisibility::class,
+    'one_time_codes_purpose_check' => OtpPurpose::class,
+    'carts_status_check' => CartStatus::class,
+    'coupons_discount_type_check' => DiscountType::class,
+    'coupons_status_check' => CouponStatus::class,
+    'coupons_customer_eligibility_check' => CustomerEligibility::class,
+    'coupons_product_eligibility_check' => ProductEligibility::class,
+    'shipping_rates_strategy_check' => ShippingStrategy::class,
+    'orders_payment_method_check' => PaymentMethod::class,
+    'orders_order_status_check' => OrderStatus::class,
+    'orders_payment_status_check' => PaymentStatus::class,
+    'orders_discount_type_check' => DiscountType::class,
+    'orders_area_unit_type_check' => AreaUnitType::class,
+    'orders_ward_unit_type_check' => WardUnitType::class,
+    'order_status_history_status_field_check' => StatusField::class,
+    'order_status_history_actor_type_check' => ActorType::class,
+    'courier_location_mappings_geo_level_check' => GeoLevel::class,
+    'shipments_shipment_status_check' => ShipmentStatus::class,
+    'courier_requests_operation_check' => CourierOperation::class,
+    'shipment_sync_events_source_check' => SyncSource::class,
+    'shipment_sync_events_reported_status_check' => ShipmentStatus::class,
+    'shipment_sync_events_skip_reason_check' => SyncSkipReason::class,
+    'customer_risk_checks_risk_level_check' => RiskLevel::class,
+    'campaigns_status_check' => CmsStatus::class,
+    'homepage_sections_section_type_check' => SectionType::class,
+    'homepage_sections_status_check' => CmsStatus::class,
+    'meta_event_log_status_check' => MetaEventStatus::class,
+    'report_exports_status_check' => ReportExportStatus::class,
+    'report_exports_report_check' => ReportName::class,
 ];
 
 /** @return array<string, list<string>> value-set CHECK name => its literal values, in order */
