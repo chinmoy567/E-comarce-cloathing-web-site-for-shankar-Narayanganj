@@ -70,6 +70,12 @@
         "created_at": "datetime(6)",
         "updated_at": "datetime(6)"
     },
+    "category_slug_history": {
+        "id": "char(36)",
+        "category_id": "char(36)",
+        "old_slug": "varchar(255)",
+        "created_at": "datetime(6)"
+    },
     "coupon_categories": {
         "coupon_id": "char(36)",
         "category_id": "char(36)"
@@ -388,6 +394,12 @@
         "is_primary": "tinyint(1)",
         "storage_object_id": "char(36) null",
         "primary_product_id": "char(36) null virtual",
+        "created_at": "datetime(6)"
+    },
+    "product_slug_history": {
+        "id": "char(36)",
+        "product_id": "char(36)",
+        "old_slug": "varchar(255)",
         "created_at": "datetime(6)"
     },
     "product_variant_values": {

@@ -48,7 +48,7 @@ function expectedSchema(): array
 
 it('has exactly the expected tables', function () {
     expect(array_keys(liveSchema()))->toEqualCanonicalizing(array_keys(expectedSchema()))
-        ->and(count(expectedSchema()))->toBe(49);
+        ->and(count(expectedSchema()))->toBe(51);
 });
 
 it('has every expected column with the mapped type', function (string $table) {
