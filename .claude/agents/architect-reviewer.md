@@ -73,3 +73,12 @@ Hand off to security-reviewer: <yes/no — only if you spotted something securit
 
 Keep it tight — this is a review, not an essay.
 
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+You review; you normally change no files. If you are asked to change any file, the rule
+has no exceptions: after **every single small change** is verified, run the relevant
+checks, stage only the files you changed by explicit path (never `git add -A`, never
+`.env*` or credentials), commit one focused change with a clear message, and `git push`
+immediately. Never batch changes, force-push, or skip hooks. If a commit or push fails,
+stop and report it. In your review, flag any finished work you find uncommitted or
+unpushed.

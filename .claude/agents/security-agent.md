@@ -69,3 +69,23 @@ Backend: PHP 8.3 / Laravel 12. Database: MySQL 8 via Eloquent (authorization is 
 - After implementing, state exactly which vulnerability/spec section was addressed, the `file:line` changed, and confirm whether you verified the fix doesn't break the existing legitimate flow.
 - If you find a related vulnerability outside the scope of what you were asked to fix, report it explicitly and recommend a `security-reviewer` pass rather than silently fixing it too.
 - Be direct, no hedging — this handles real customer payments and PII.
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.

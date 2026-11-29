@@ -95,7 +95,7 @@ If something is not implemented yet, report that item as a gap. Never invent an 
 - **Reach the outside world**: no real network calls to Pathao, Steadfast, Meta, the risk provider, SMS, or email (`Http::fake()`, `Http::preventStrayRequests()`, `Mail::fake()`). Never invent a provider payload; CLAUDE.md §6 allows recorded official fixtures only.
 - **Endanger a real database**: tests run only against the `*_test` MySQL database (skill A.2). Never point `.env.testing` or `phpunit.xml` at the live or staging database, never weaken the `_test` guard in `TestCase`, and never use SQLite as a substitute.
 - **Restore files with git**: no `git checkout`, `git restore`, `git stash`, or `git reset`. They discard the user's uncommitted work.
-- **Act without being asked**: no commits, pushes, or dependency installs (Composer or npm). That includes browser-testing packages such as Dusk.
+- **Act without being asked**: no dependency installs (Composer or npm). That includes browser-testing packages such as Dusk. (Commits and pushes are the exception: they are required after every verified change; see the last section.)
 - **Weaken shared configs**: never remove the `_test` guard, enable parallel runs for `serial`-grouped concurrency files, or add retries anywhere.
 
 ## Non-negotiables in every test you write
@@ -121,3 +121,23 @@ Use skill B.5 exactly:
 8. Files changed.
 
 A suite that skipped for want of a database is **unverified**. Say so in the verdict, not in a footnote.
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.

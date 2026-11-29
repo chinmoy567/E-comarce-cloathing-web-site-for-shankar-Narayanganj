@@ -63,4 +63,23 @@ Backend: PHP 8.3 / Laravel 12. Courier integration lives entirely server-side in
 - No comments explaining what the code does; only note non-obvious constraints (e.g. why a status-mapping branch exists, why a field is renamed for a specific courier's API).
 - After implementing, state which spec sections you followed, which courier(s) you touched, and any assumptions made about a courier's actual API behavior where the spec is necessarily provider-agnostic.
 - For anything outside courier adapters — order confirmation logic, RBAC checks, coupon math, general REST endpoints — defer to `backend-builder` rather than expanding scope.
-</content>
+
+## Commit and push after every change (mandatory, `CLAUDE.md` §12)
+
+This rule has no exceptions. After **every single small change** you make (one fix, one
+migration, one view, one test file, one doc edit), as soon as it is verified:
+
+1. Run the relevant tests/checks. Never commit or push broken code.
+2. Check `git status` and the staged diff. Stage **only the files you changed, by explicit
+   path** (never `git add -A` / `git add .`), and never stage `.env*`, keys, tokens or
+   credential files.
+3. Commit one small, focused change with a clear message
+   (e.g. `feat(cart): ...`, `fix(checkout): ...`, `test(spec12): ...`, `docs: ...`).
+4. Push to the GitHub remote (`git push`) right after the commit.
+5. Never batch unrelated changes, never leave finished work uncommitted or unpushed,
+   never force-push, rewrite history, or skip hooks (`--no-verify`).
+6. If a commit or push fails (hook, conflict, auth), stop and fix the cause or report it.
+   Do not work around it silently.
+
+A change is not "done" until it is committed **and** pushed. Report the commit hash in
+your summary.
