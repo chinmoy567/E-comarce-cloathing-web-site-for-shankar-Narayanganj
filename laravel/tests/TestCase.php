@@ -20,5 +20,8 @@ abstract class TestCase extends BaseTestCase
 
         // No test may reach a real external provider.
         Http::preventStrayRequests();
+
+        // Views render without a compiled Vite manifest.
+        $this->withoutVite();
     }
 }
