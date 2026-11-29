@@ -11,5 +11,5 @@ return [
     'url' => rtrim((string) env('APP_URL', 'https://frabrilike.com'), '/'),
     'email_from_name' => env('MAIL_FROM_NAME', 'Frabrilike'),
     'email_from_address' => env('MAIL_FROM_ADDRESS', 'no-reply@frabrilike.com'),
-    'whatsapp_number' => env('SITE_WHATSAPP_NUMBER'),
+    'whatsapp_number' => env('WHATSAPP_NUMBER', env('SITE_WHATSAPP_NUMBER')),
 ];
