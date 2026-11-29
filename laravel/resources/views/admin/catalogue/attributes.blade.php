@@ -1,6 +1,6 @@
 @extends('layouts.admin')
 
-@section('title', 'Sizes & colours')
+@section('title', 'Sizes and colours')
 
 @section('content')
     <h1 class="text-2xl font-bold text-text-primary">Sizes, colours and other options</h1>
