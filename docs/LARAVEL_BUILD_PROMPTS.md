@@ -889,7 +889,7 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 7: File storage and uploads (spec 06) — 861 tests pass, browser check passed, pushed (9c769f3)
 - [x] Step 8: Customer accounts (spec 08)
 - [x] Step 9: Catalogue admin (spec 05)
-- [ ] Step 10: Storefront, SEO, WhatsApp (specs 07, 19)
+- [x] Step 10: Storefront, SEO, WhatsApp (specs 07, 19)
 - [ ] Step 11: Cart and wishlist (spec 09)
 - [ ] Step 12: Coupons (spec 10)
 - [ ] Step 13: Shipping fee (spec 21)
