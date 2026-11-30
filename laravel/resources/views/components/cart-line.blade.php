@@ -26,32 +26,32 @@
                 <p class="mt-xs text-xs text-text-secondary">{{ $line['variantLabel'] }}</p>
             @endif
             <p class="mt-xs text-sm font-semibold text-primary">{{ format_bdt($line['unitPrice']) }}</p>
-
-            <div class="mt-sm flex flex-wrap items-center gap-md">
-                <div class="inline-flex items-center" role="group" aria-label="Quantity for {{ $line['productName'] }}">
-                    <form method="POST" action="{{ $form('update') }}" data-api="{{ $api('update') }}" data-method="PATCH" data-quantity="{{ max($quantity - 1, 1) }}" x-on:submit.prevent="send">
-                        @csrf @method('PATCH')
-                        <input type="hidden" name="quantity" value="{{ max($quantity - 1, 1) }}">
-                        <button type="submit" @disabled($quantity <= 1) aria-label="Decrease quantity"
-                                class="inline-flex size-11 items-center justify-center rounded-l border border-border text-lg font-semibold text-text-primary hover:bg-surface disabled:opacity-40">&minus;</button>
-                    </form>
-                    <span class="inline-flex h-11 min-w-11 items-center justify-center border-y border-border px-sm text-sm font-semibold text-text-primary" aria-live="polite">{{ $quantity }}</span>
-                    <form method="POST" action="{{ $form('update') }}" data-api="{{ $api('update') }}" data-method="PATCH" data-quantity="{{ min($quantity + 1, 99) }}" x-on:submit.prevent="send">
-                        @csrf @method('PATCH')
-                        <input type="hidden" name="quantity" value="{{ min($quantity + 1, 99) }}">
-                        <button type="submit" @disabled($quantity >= 99) aria-label="Increase quantity"
-                                class="inline-flex size-11 items-center justify-center rounded-r border border-border text-lg font-semibold text-text-primary hover:bg-surface disabled:opacity-40">+</button>
-                    </form>
-                </div>
-
-                <form method="POST" action="{{ $form('remove') }}" data-api="{{ $api('remove') }}" data-method="DELETE" x-on:submit.prevent="send">
-                    @csrf @method('DELETE')
-                    <button type="submit" class="inline-flex min-h-11 items-center px-sm text-sm font-semibold text-text-secondary underline hover:text-primary">Remove</button>
-                </form>
-            </div>
         </div>
 
         <p class="shrink-0 text-sm font-bold text-text-primary">{{ format_bdt($line['lineTotal']) }}</p>
+    </div>
+
+    <div class="mt-sm flex flex-wrap items-center gap-md">
+        <div class="inline-flex items-center" role="group" aria-label="Quantity for {{ $line['productName'] }}">
+            <form method="POST" action="{{ $form('update') }}" data-api="{{ $api('update') }}" data-method="PATCH" data-quantity="{{ max($quantity - 1, 1) }}" x-on:submit.prevent="send">
+                @csrf @method('PATCH')
+                <input type="hidden" name="quantity" value="{{ max($quantity - 1, 1) }}">
+                <button type="submit" @disabled($quantity <= 1) aria-label="Decrease quantity"
+                        class="inline-flex size-11 items-center justify-center rounded-l border border-border text-lg font-semibold text-text-primary hover:bg-surface disabled:opacity-40">&minus;</button>
+            </form>
+            <span class="inline-flex h-11 min-w-11 items-center justify-center border-y border-border px-sm text-sm font-semibold text-text-primary" aria-live="polite">{{ $quantity }}</span>
+            <form method="POST" action="{{ $form('update') }}" data-api="{{ $api('update') }}" data-method="PATCH" data-quantity="{{ min($quantity + 1, 99) }}" x-on:submit.prevent="send">
+                @csrf @method('PATCH')
+                <input type="hidden" name="quantity" value="{{ min($quantity + 1, 99) }}">
+                <button type="submit" @disabled($quantity >= 99) aria-label="Increase quantity"
+                        class="inline-flex size-11 items-center justify-center rounded-r border border-border text-lg font-semibold text-text-primary hover:bg-surface disabled:opacity-40">+</button>
+            </form>
+        </div>
+
+        <form method="POST" action="{{ $form('remove') }}" data-api="{{ $api('remove') }}" data-method="DELETE" x-on:submit.prevent="send">
+            @csrf @method('DELETE')
+            <button type="submit" class="inline-flex min-h-11 items-center px-sm text-sm font-semibold text-text-secondary underline hover:text-primary">Remove</button>
+        </form>
     </div>
 
     @if ($problem)

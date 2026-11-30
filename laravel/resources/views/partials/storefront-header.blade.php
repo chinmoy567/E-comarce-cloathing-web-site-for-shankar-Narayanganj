@@ -27,7 +27,7 @@
         <a href="{{ route('cart') }}" aria-label="Cart"
            class="relative ml-auto inline-flex size-11 items-center justify-center rounded text-text-primary hover:bg-surface md:ml-0">
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h10.2L20 7H6"/><circle cx="9" cy="19.5" r="1.25"/><circle cx="17" cy="19.5" r="1.25"/></svg>
-            <x-cart-badge :count="$cartCount ?? 0" />
+            <x-cart-badge :count="$cartBadge['count'] ?? 0" :version="$cartBadge['version'] ?? 0" />
         </a>
 
         {{-- The only entry point to accounts (02-customer 2). Checkout never links to them. --}}

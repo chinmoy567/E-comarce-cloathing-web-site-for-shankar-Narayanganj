@@ -281,7 +281,7 @@ Alpine.data('variantSelector', () => ({
             const cart = await window.api('/api/cart/items', { method: 'POST', body: { variant_id: variant.id, quantity: 1 } });
             this.message = 'Added to your cart.';
             this.added = true;
-            window.announceCart(cart.itemCount);
+            window.announceCart(cart.itemCount, cart.version);
         } catch (e) {
             this.failed = true;
             this.message = e.message;
@@ -349,9 +349,9 @@ Alpine.data('variantSelector', () => ({
 // Cart (spec 09). The server computes every number; these components only send a change and show the
 // server's answer. The badge count is kept in localStorage with a timestamp so a page that sits in the
 // browser cache still shows the latest count for a minute (after that the server value wins).
-window.announceCart = (count) => {
+window.announceCart = (count, version) => {
     try {
-        localStorage.setItem('cartCount', JSON.stringify({ n: count, t: Date.now() }));
+        localStorage.setItem('cartCount', JSON.stringify({ n: count, v: version, t: Date.now() }));
     } catch (e) {
         // Storage can be blocked; the badge then corrects itself on the next page load.
     }
@@ -364,8 +364,10 @@ Alpine.data('cartBadge', () => ({
         this.count = parseInt(this.$el.dataset.count || '0', 10);
         try {
             const stored = JSON.parse(localStorage.getItem('cartCount') || 'null');
-            // A recent change beats a page that may come from the 60 s browser cache.
-            if (stored && Date.now() - stored.t < 60000) this.count = stored.n;
+            // This browser changed the cart after the version this page was rendered at, so the page is a
+            // cached one: show the newer count. Otherwise the server value is right (merge, other tab).
+            const rendered = parseInt(this.$el.dataset.version || '0', 10);
+            if (stored && stored.v >= rendered && Date.now() - stored.t < 60000) this.count = stored.n;
         } catch (e) {
             // ignore unreadable storage
         }
@@ -413,7 +415,7 @@ Alpine.data('cartPage', () => ({
             if (next) {
                 this.$refs.region.innerHTML = next.innerHTML;
                 this.$refs.region.dataset.itemCount = next.dataset.itemCount;
-                window.announceCart(parseInt(next.dataset.itemCount || '0', 10));
+                window.announceCart(parseInt(next.dataset.itemCount || '0', 10), parseInt(next.dataset.version || '0', 10));
             }
         } catch (e) {
             this.error = 'Could not refresh your cart. Reload the page.';

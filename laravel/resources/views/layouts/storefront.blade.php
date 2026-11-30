@@ -22,7 +22,7 @@
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-lg focus:top-lg focus:rounded focus:bg-white focus:px-lg focus:py-sm">Skip to content</a>
 
     {{-- Units in the visitor's cart, read once per page (never creates a cart). --}}
-    @php($cartCount = app(\App\Services\Cart\CartService::class)->itemCount(request()))
+    @php($cartBadge = app(\App\Services\Cart\CartService::class)->badge(request()))
 
     @include('partials.storefront-header')
 

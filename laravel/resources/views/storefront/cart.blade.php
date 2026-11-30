@@ -16,7 +16,7 @@
 
         <p x-show="error" x-cloak x-text="error" role="alert" class="mt-md rounded border border-error bg-white px-lg py-md text-sm text-error"></p>
 
-        <div id="cart-region" x-ref="region" data-item-count="{{ $cart['itemCount'] }}" x-bind:aria-busy="busy">
+        <div id="cart-region" x-ref="region" data-item-count="{{ $cart['itemCount'] }}" data-version="{{ $cart['version'] }}" x-bind:aria-busy="busy">
             @include('storefront._cart-region', ['cart' => $cart])
         </div>
     </div>

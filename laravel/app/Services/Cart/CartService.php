@@ -74,12 +74,32 @@ final class CartService
         return $cart;
     }
 
-    /** Units in the acting cart, for the header badge. Never creates a cart. */
-    public function itemCount(Request $request): int
+    /**
+     * Header badge state: units in the acting cart and its version (last activity, unix seconds).
+     * The version is the same for the same cart state on every render, so the browser can tell a
+     * cached page from a newer cart. Never creates a cart.
+     *
+     * @return array{count: int, version: int}
+     */
+    public function badge(Request $request): array
     {
         $cart = $this->resolve($request, create: false);
+        if ($cart === null) {
+            return ['count' => 0, 'version' => 0];
+        }
 
-        return $cart === null ? 0 : (int) CartItem::query()->where('cart_id', $cart->id)->sum('quantity');
+        return [
+            'count' => (int) CartItem::query()->where('cart_id', $cart->id)->sum('quantity'),
+            'version' => $this->version($cart->id),
+        ];
+    }
+
+    /** Last activity of a cart as unix seconds, read fresh (every cart write stamps it first). */
+    public function version(string $cartId): int
+    {
+        $at = Cart::query()->whereKey($cartId)->value('last_activity_at');
+
+        return $at === null ? 0 : $at->getTimestamp();
     }
 
     // ---- lines -----------------------------------------------------------------------------

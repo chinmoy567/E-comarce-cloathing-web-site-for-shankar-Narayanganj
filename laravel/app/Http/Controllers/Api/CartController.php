@@ -67,6 +67,6 @@ final class CartController extends Controller
 
         $cart = $this->carts->resolve($request);
 
-        return ApiResponse::ok($this->pricing->view($cart->id), 200, ['Cache-Control' => 'no-store, private']);
+        return ApiResponse::ok($this->pricing->view($cart->id) + ['version' => $this->carts->version($cart->id)], 200, ['Cache-Control' => 'no-store, private']);
     }
 }

@@ -20,8 +20,8 @@ final class CartPageController extends Controller
     {
         $cart = $this->carts->resolve($request, create: false);
         $view = $cart === null
-            ? ['lines' => [], 'itemCount' => 0, 'merchandiseSubtotal' => '0.00', 'hasUnavailableLines' => false, 'currency' => 'BDT']
-            : $this->pricing->view($cart->id);
+            ? ['lines' => [], 'itemCount' => 0, 'merchandiseSubtotal' => '0.00', 'hasUnavailableLines' => false, 'currency' => 'BDT', 'version' => 0]
+            : $this->pricing->view($cart->id) + ['version' => $this->carts->version($cart->id)];
 
         return response()->view('storefront.cart', ['cart' => $view])
             ->header('Cache-Control', 'no-store, private');
