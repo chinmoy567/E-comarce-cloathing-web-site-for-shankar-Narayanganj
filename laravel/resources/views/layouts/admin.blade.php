@@ -50,6 +50,9 @@
                         @can('system.configure')
                             <a href="{{ route('admin.shipping.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Shipping</a>
                         @endcan
+                        @can('courier.manage')
+                            <a href="{{ route('admin.couriers.settings') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Couriers</a>
+                        @endcan
                         @can('user.manager.create')
                             <a href="{{ route('admin.managers.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Managers</a>
                         @endcan

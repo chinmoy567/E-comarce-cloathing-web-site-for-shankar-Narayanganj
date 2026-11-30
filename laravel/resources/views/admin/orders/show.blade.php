@@ -144,25 +144,15 @@
         </section>
     @endif
 
-    {{-- Slots filled by later steps: the customer risk check (spec 16) and the courier shipment (spec 14). --}}
+    {{-- Slot filled by a later step: the customer risk check (spec 16). The courier shipment (spec 14) is below. --}}
     <section class="mt-lg rounded border border-border bg-white p-lg" aria-labelledby="risk-heading" data-slot="customer-risk">
         <h2 id="risk-heading" class="font-semibold text-text-primary">Customer risk</h2>
         <p class="mt-xs text-sm text-text-secondary">Not checked yet.</p>
     </section>
 
-    <section class="mt-lg rounded border border-border bg-white p-lg" aria-labelledby="shipment-heading" data-slot="shipment">
-        <h2 id="shipment-heading" class="font-semibold text-text-primary">Shipment</h2>
-        @if ($order->shipment && $order->shipment->courier)
-            <dl class="mt-sm grid gap-sm text-sm sm:grid-cols-3">
-                <div><dt class="text-text-secondary">Courier</dt><dd>{{ $order->shipment->courier }}</dd></div>
-                <div><dt class="text-text-secondary">Consignment</dt><dd class="font-mono">{{ $order->shipment->courier_order_id ?? '—' }}</dd></div>
-                <div><dt class="text-text-secondary">Status</dt><dd>@include('admin.orders._status-badge', ['kind' => 'shipment', 'value' => $shipmentStatus->value])</dd></div>
-            </dl>
-            @if ($order->shipment->courier_error) <p class="mt-sm text-sm text-error">Last courier error: {{ $order->shipment->courier_error }}</p> @endif
-        @else
-            <p class="mt-xs text-sm text-text-secondary">No shipment yet. Creating one comes with the courier step.</p>
-        @endif
-    </section>
+    @can('shipment.view')
+        @include('admin.orders._shipment', ['shipment' => $shipmentView, 'couriers' => $couriers, 'callHistory' => $callHistory])
+    @endcan
 
     @can('order.update')
         <section class="mt-lg rounded border border-border bg-white p-lg" aria-labelledby="edit-heading">

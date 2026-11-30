@@ -12,6 +12,9 @@ use App\Http\Requests\Admin\Orders\ReasonRequest;
 use App\Http\Requests\Admin\Orders\RejectPaymentRequest;
 use App\Http\Requests\Admin\Orders\UpdateOrderRequest;
 use App\Models\Order;
+use App\Models\User;
+use App\Models\CourierRequest;
+use App\Services\Courier\ShipmentViewBuilder;
 use App\Services\Orders\AdminOrderService;
 use App\Services\Storage\StorageService;
 use App\Support\ApiResponse;
@@ -33,6 +36,7 @@ final class OrderController extends Controller
     public function __construct(
         private readonly AdminOrderService $orders,
         private readonly StorageService $storage,
+        private readonly ShipmentViewBuilder $shipmentViews,
     ) {}
 
     public function index(OrderListRequest $request): View
@@ -55,7 +59,36 @@ final class OrderController extends Controller
             return ApiResponse::ok($this->summary($detail));
         }
 
-        return view('admin.orders.show', $detail);
+        $actor = $request->user('admin');
+
+        return view('admin.orders.show', $detail + [
+            'shipmentView' => $this->shipmentViews->build($order, $actor),
+            // The courier list is data (04-courier 4.9); only someone who may pick a courier needs it.
+            'couriers' => $actor->can('courier.select') ? $this->shipmentViews->courierOptions() : [],
+            'callHistory' => $this->callHistory($order, $actor),
+        ]);
+    }
+
+    /**
+     * The last courier calls for this order's shipment: operation, outcome, time. Never the digest, never customer data.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function callHistory(Order $order, User $actor): array
+    {
+        if (! $actor->can('shipment.view') || $order->shipment === null) {
+            return [];
+        }
+
+        return CourierRequest::query()->where('shipment_id', $order->shipment->id)
+            ->orderByDesc('created_at')->orderByDesc('id')->limit(10)->get()
+            ->map(fn (CourierRequest $r) => [
+                'operation' => $r->operation->value,
+                'succeeded' => $r->succeeded,
+                'durationMs' => $r->duration_ms,
+                'errorMessage' => $r->error_message,
+                'createdAt' => $r->created_at->toIso8601String(),
+            ])->all();
     }
 
     public function history(Request $request, string $orderNumber): JsonResponse

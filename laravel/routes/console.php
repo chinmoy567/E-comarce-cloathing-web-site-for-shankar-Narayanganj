@@ -14,4 +14,7 @@ Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3')
     ->withoutOverlapping();
 
 // Spec 09: idle anonymous carts become ABANDONED after 30 days and are deleted after 90 (never inside a request).
+// Spec 14: a shipment still CREATING past the timeout means a request died mid-call; unlock it (outcome unknown).
+Schedule::command('shipments:recover-stuck')->everyFiveMinutes()->withoutOverlapping();
+
 Schedule::command('carts:prune')->dailyAt('03:15')->withoutOverlapping();

@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\CategoryImageController;
 use App\Http\Controllers\Admin\CouponController;
+use App\Http\Controllers\Admin\CourierConfigController;
 use App\Http\Controllers\Admin\CustomerController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\ManagerController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\Admin\PermissionCatalogueController;
 use App\Http\Controllers\Admin\PrivateFileUrlController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ProductImageController;
+use App\Http\Controllers\Admin\ShipmentController;
 use App\Http\Controllers\Admin\ShippingController;
 use App\Http\Controllers\Admin\VariantController;
 use App\Http\Middleware\EnsureActiveStaff;
@@ -139,7 +141,24 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
             Route::post('{orderNumber}/processing', [OrderController::class, 'processing'])->middleware('can:order.update')->name('processing');
             Route::post('{orderNumber}/cancel', [OrderController::class, 'cancel'])->middleware('can:order.cancel')->name('cancel');
             Route::patch('{orderNumber}', [OrderController::class, 'update'])->middleware('can:order.update')->name('update');
+
+            // Courier shipment (spec 14, 04-courier 4.1 to 4.5 and 4.11). Create and change-courier need the shipment
+            // permission AND courier.select, because choosing the courier is part of the request. Every action goes
+            // through ShipmentService and the order state machine; no route here writes a status.
+            Route::get('{orderNumber}/shipment', [ShipmentController::class, 'show'])->middleware('can:shipment.view')->name('shipment.show');
+            Route::get('{orderNumber}/shipment/requests', [ShipmentController::class, 'requests'])->middleware('can:shipment.view')->defaults('lists', true)->name('shipment.requests');
+            Route::post('{orderNumber}/shipment', [ShipmentController::class, 'store'])->middleware(['can:shipment.create', 'can:courier.select'])->name('shipment.store');
+            Route::post('{orderNumber}/shipment/retry', [ShipmentController::class, 'retry'])->middleware('can:shipment.retry')->name('shipment.retry');
+            Route::post('{orderNumber}/shipment/change-courier', [ShipmentController::class, 'changeCourier'])->middleware(['can:shipment.courier.change', 'can:courier.select'])->name('shipment.change-courier');
+            Route::post('{orderNumber}/shipment/link', [ShipmentController::class, 'link'])->middleware('can:shipment.retry')->name('shipment.link');
+            Route::post('{orderNumber}/shipment/mark-shipped', [ShipmentController::class, 'markShipped'])->middleware('can:shipment.create')->name('shipment.mark-shipped');
         });
+
+        // Couriers (spec 14). courier.select picks one per order; courier.manage reconfigures a provider (06-rbac 5.16).
+        Route::get('couriers', [ShipmentController::class, 'couriers'])->middleware('can:courier.select')->name('couriers.options');
+        Route::get('courier-config', [CourierConfigController::class, 'index'])->middleware('can:courier.manage')->name('courier-config.list');
+        Route::patch('courier-config/{code}', [CourierConfigController::class, 'update'])->middleware('can:courier.manage')->name('courier-config.update');
+        Route::get('settings/couriers', [CourierConfigController::class, 'page'])->middleware('can:courier.manage')->name('couriers.settings');
 
         Route::get('customers', [CustomerController::class, 'index'])->middleware('can:customer.view')->defaults('lists', true)->name('customers.index');
         Route::get('customers/{customer}', [CustomerController::class, 'show'])->middleware('can:customer.view')->whereUuid('customer')->name('customers.show');
