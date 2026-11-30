@@ -19,11 +19,14 @@ use App\Http\Controllers\Admin\PermissionCatalogueController;
 use App\Http\Controllers\Admin\PrivateFileUrlController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ProductImageController;
+use App\Http\Controllers\Admin\ReportController;
+use App\Http\Controllers\Admin\ReportPageController;
 use App\Http\Controllers\Admin\RiskCheckController;
 use App\Http\Controllers\Admin\ShipmentController;
 use App\Http\Controllers\Admin\ShippingController;
 use App\Http\Controllers\Admin\VariantController;
 use App\Http\Middleware\EnsureActiveStaff;
+use App\Http\Middleware\NoStore;
 use App\Http\Middleware\RequirePasswordChanged;
 use App\Http\Middleware\UseAdminGuard;
 use Illuminate\Support\Facades\Route;
@@ -139,6 +142,38 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         // Orders and customers (spec 13, 05-admin-operations 5.2 to 5.7). Every action has its own permission row in
         // 06-rbac 5.18 and goes through the order state machine (spec 12); no route here writes a status itself.
         Route::get('dashboard/summary', [DashboardController::class, 'summary'])->middleware('can:dashboard.view')->name('dashboard.summary');
+
+        // Reports (spec 20, 05-admin-operations 5.9). Every route is analytics.view (Assigned for a Manager, 06-rbac 5.18);
+        // the dashboard counters above stay on dashboard.view. All read-only; every range is required and capped, and
+        // list-shaped reports paginate. The pages and the JSON endpoints call the same ReportService, and a CSV export is
+        // built by the queue, never inside a request.
+        Route::prefix('reports')->name('reports.')->middleware([NoStore::class, 'can:analytics.view'])->group(function () {
+            Route::redirect('/', '/admin/reports/sales')->name('home');
+            Route::get('sales', [ReportPageController::class, 'sales'])->name('sales');
+            Route::get('orders', [ReportPageController::class, 'orders'])->name('orders');
+            Route::get('payments', [ReportPageController::class, 'payments'])->name('payments');
+            Route::get('products', [ReportPageController::class, 'products'])->name('products');
+            Route::get('customers', [ReportPageController::class, 'customers'])->name('customers');
+            Route::get('shipments', [ReportPageController::class, 'shipments'])->name('shipments');
+            Route::get('coupons', [ReportPageController::class, 'coupons'])->name('coupons');
+
+            Route::get('config', [ReportController::class, 'config'])->name('config');
+            Route::get('sales/summary', [ReportController::class, 'salesSummary'])->name('api.sales.summary');
+            Route::get('sales/trend', [ReportController::class, 'salesTrend'])->name('api.sales.trend');
+            Route::get('sales/by-product', [ReportController::class, 'salesByProduct'])->defaults('lists', true)->name('api.sales.by-product');
+            Route::get('sales/by-category', [ReportController::class, 'salesByCategory'])->defaults('lists', true)->name('api.sales.by-category');
+            Route::get('orders/summary', [ReportController::class, 'ordersSummary'])->name('api.orders.summary');
+            Route::get('payments/summary', [ReportController::class, 'paymentsSummary'])->name('api.payments.summary');
+            Route::get('products/performance', [ReportController::class, 'productsPerformance'])->defaults('lists', true)->name('api.products.performance');
+            Route::get('products/stock', [ReportController::class, 'productsStock'])->defaults('lists', true)->name('api.products.stock');
+            Route::get('customers/summary', [ReportController::class, 'customersSummary'])->name('api.customers.summary');
+            Route::get('shipments/summary', [ReportController::class, 'shipmentsSummary'])->name('api.shipments.summary');
+            Route::get('coupons/summary', [ReportController::class, 'couponsSummary'])->name('api.coupons.summary');
+
+            Route::post('exports', [ReportController::class, 'createExport'])->name('exports.store');
+            Route::get('exports/{id}', [ReportController::class, 'showExport'])->whereUuid('id')->name('exports.show');
+            Route::get('exports/{id}/download', [ReportController::class, 'downloadExport'])->whereUuid('id')->middleware('signed')->name('exports.download');
+        });
 
         Route::prefix('orders')->name('orders.')->where(['orderNumber' => '[A-Za-z0-9-]+'])->group(function () {
             Route::get('/', [OrderController::class, 'index'])->middleware('can:order.view')->defaults('lists', true)->name('index');

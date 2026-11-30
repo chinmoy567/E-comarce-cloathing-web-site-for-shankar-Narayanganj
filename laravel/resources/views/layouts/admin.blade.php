@@ -44,6 +44,9 @@
                         @can('product.attribute.manage')
                             <a href="{{ route('admin.catalogue.attributes.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Sizes &amp; colours</a>
                         @endcan
+                        @can('analytics.view')
+                            <a href="{{ route('admin.reports.home') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Reports</a>
+                        @endcan
                         @can('coupon.view')
                             <a href="{{ route('admin.coupons.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Coupons</a>
                         @endcan

@@ -24,3 +24,8 @@ Schedule::command('carts:prune')->dailyAt('03:15')->withoutOverlapping();
 
 // Spec 18: the high-volume browser-event rows have no lasting value; Purchase rows stay for reconciliation.
 Schedule::command('meta:prune-log')->dailyAt('03:30')->withoutOverlapping();
+
+// Spec 20: the sales-trend rollup. Recomputed (never incremented), so hourly runs and the nightly full-window pass are
+// idempotent; the export CSVs are built by the queue worker above.
+Schedule::command('reports:refresh --days=3')->hourly()->withoutOverlapping();
+Schedule::command('reports:refresh')->dailyAt('02:45')->withoutOverlapping();

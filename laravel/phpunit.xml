@@ -63,6 +63,9 @@
         <testsuite name="spec19">
             <directory>tests/spec-19-whatsapp</directory>
         </testsuite>
+        <testsuite name="spec20">
+            <directory>tests/spec-20-analytics-reports</directory>
+        </testsuite>
         <testsuite name="spec22">
             <directory>tests/spec-22-storage</directory>
         </testsuite>

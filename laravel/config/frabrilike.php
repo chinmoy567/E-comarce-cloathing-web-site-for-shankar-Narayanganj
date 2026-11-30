@@ -140,6 +140,22 @@ return [
         'track_refresh_ttl_seconds' => (int) env('TRACK_REFRESH_TTL_SECONDS', 300),
     ],
 
+    /*
+    | Spec 20: back-office reports. A report always has a bounded date range (11-security-hardening §11.4), exports are
+    | built by the queue (never inside a request), and the download link is short-lived.
+    */
+    'reports' => [
+        'max_range_days' => (int) env('REPORT_MAX_RANGE_DAYS', 366),
+        'export_max_rows' => (int) env('REPORT_EXPORT_MAX_ROWS', 50000),
+        'export_url_ttl_seconds' => (int) env('REPORT_EXPORT_URL_TTL_SEC', 300),
+        'top_coupons_limit' => 20,
+        // Unfinished (pending or processing) exports one admin may have at a time.
+        'max_open_exports' => (int) env('REPORT_EXPORT_MAX_OPEN', 3),
+        // reports:refresh recomputes this many recent Dhaka days (idempotent), so a late cancellation is picked up.
+        'refresh_window_days' => (int) env('REPORT_REFRESH_WINDOW_DAYS', 35),
+        'timezone' => 'Asia/Dhaka',
+    ],
+
     'pagination' => [
         'default_page_size' => 20,
         'max_page_size' => 100,

@@ -10,6 +10,7 @@ import './analytics';
 import './checkout';
 import './customer-risk';
 import './cms';
+import './reports';
 
 window.Alpine = Alpine;
 window.api = api;
