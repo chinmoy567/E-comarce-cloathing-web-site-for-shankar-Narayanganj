@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HomepageSectionController;
 use App\Http\Controllers\Admin\HomepageSupportController;
 use App\Http\Controllers\Admin\ManagerController;
+use App\Http\Controllers\Admin\MetaPixelController;
 use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\PermissionCatalogueController;
 use App\Http\Controllers\Admin\PrivateFileUrlController;
@@ -126,6 +127,14 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         Route::post('settings/shipping/zones/{zone}/make-default', [ShippingController::class, 'makeDefault'])->middleware('can:system.configure')->whereUuid('zone')->name('shipping.default');
         Route::post('settings/shipping/zones/{zone}/rates', [ShippingController::class, 'storeRate'])->middleware('can:system.configure')->whereUuid('zone')->name('shipping.rates.store');
         Route::post('settings/shipping/unmatched', [ShippingController::class, 'assignDistrict'])->middleware('can:system.configure')->name('shipping.unmatched.assign');
+
+        // Settings / Meta Tracking (spec 18, 08-analytics-meta 6.7). The client's own Pixel ID and Conversions API token.
+        // system.configure is Admin only by default; the token is write-only and never shown again.
+        Route::get('settings/meta-tracking', [MetaPixelController::class, 'index'])->middleware('can:system.configure')->name('meta-tracking.page');
+        Route::post('settings/meta-tracking', [MetaPixelController::class, 'store'])->middleware('can:system.configure')->name('meta-tracking.store');
+        Route::patch('settings/meta-tracking/{pixel}', [MetaPixelController::class, 'update'])->middleware('can:system.configure')->whereUuid('pixel')->name('meta-tracking.update');
+        Route::delete('settings/meta-tracking/{pixel}', [MetaPixelController::class, 'destroy'])->middleware('can:system.configure')->whereUuid('pixel')->name('meta-tracking.destroy');
+        Route::post('settings/meta-tracking/{pixel}/test-event', [MetaPixelController::class, 'testEvent'])->middleware('can:system.configure')->whereUuid('pixel')->name('meta-tracking.test');
 
         // Orders and customers (spec 13, 05-admin-operations 5.2 to 5.7). Every action has its own permission row in
         // 06-rbac 5.18 and goes through the order state machine (spec 12); no route here writes a status itself.

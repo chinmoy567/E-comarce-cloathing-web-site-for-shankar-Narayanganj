@@ -75,7 +75,7 @@ final class SafeHttp
         // The extra allowlist plus the host of each configured provider base URL (spec 14).
         $providers = array_map(
             fn (string $key) => parse_url((string) config("services.{$key}.base_url", ''), PHP_URL_HOST),
-            ['pathao', 'steadfast', 'bd_courier'],
+            ['pathao', 'steadfast', 'bd_courier', 'meta'],
         );
 
         return array_values(array_unique(array_filter(array_map(

@@ -53,6 +53,7 @@
                         @endcan
                         @can('system.configure')
                             <a href="{{ route('admin.shipping.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Shipping</a>
+                            <a href="{{ route('admin.meta-tracking.page') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Meta Tracking</a>
                         @endcan
                         @can('courier.manage')
                             <a href="{{ route('admin.couriers.settings') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Couriers</a>

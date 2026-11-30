@@ -30,6 +30,9 @@
         <testsuite name="spec07storefront">
             <directory>tests/spec-07-storefront</directory>
         </testsuite>
+        <testsuite name="spec08">
+            <directory>tests/spec-08-analytics-meta</directory>
+        </testsuite>
         <testsuite name="spec09">
             <directory>tests/spec-09-cart-wishlist</directory>
         </testsuite>

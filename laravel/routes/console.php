@@ -21,3 +21,6 @@ Schedule::command('shipments:recover-stuck')->everyFiveMinutes()->withoutOverlap
 Schedule::command('courier:poll')->everyFifteenMinutes()->withoutOverlapping();
 
 Schedule::command('carts:prune')->dailyAt('03:15')->withoutOverlapping();
+
+// Spec 18: the high-volume browser-event rows have no lasting value; Purchase rows stay for reconciliation.
+Schedule::command('meta:prune-log')->dailyAt('03:30')->withoutOverlapping();

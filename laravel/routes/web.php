@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AnalyticsEventController;
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CouponController;
 use App\Http\Controllers\Api\OrderController;
@@ -77,6 +78,9 @@ Route::delete('cart/coupon', [CouponController::class, 'remove'])->name('cart.co
 | server-side cart, and createOrder() recomputes at order time. Both sit under the global public-ceiling limiter.
 | A coupon code on the preview also meets the coupon-validate limiter (LimitCouponGuessing).
 */
+// Browser-initiated Meta events (spec 18): same event_id as the Pixel copy, queued, always 202. Purchase is refused here.
+Route::post('api/analytics/event', AnalyticsEventController::class)->name('api.analytics.event');
+
 Route::get('api/shipping/quote', [ShippingController::class, 'quote'])->name('api.shipping.quote');
 Route::post('api/checkout/validate', [ShippingController::class, 'validateCheckout'])->middleware(LimitCouponGuessing::class)->name('api.checkout.validate');
 

@@ -47,6 +47,17 @@ return [
         'webhook_token' => env('STEADFAST_WEBHOOK_TOKEN'),
     ],
 
+    // Spec 18: Meta Conversions API. Tokens added in the admin Meta Tracking page are encrypted in the database; the
+    // env pixel + token below are only the fallback when no pixel has been saved there. Server-side only.
+    'meta' => [
+        'base_url' => env('META_GRAPH_BASE_URL', 'https://graph.facebook.com'),
+        // Meta retires Graph versions about two years after release; a bump is configuration, not code.
+        'graph_version' => env('META_GRAPH_API_VERSION', 'v26.0'),
+        'pixel_id' => env('META_PIXEL_ID'),
+        'access_token' => env('META_CAPI_ACCESS_TOKEN'),
+        'test_event_code' => env('META_TEST_EVENT_CODE'),
+    ],
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],

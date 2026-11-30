@@ -57,6 +57,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // Storefront routes use the customer guard by default; /admin routes switch to `admin` (UseAdminGuard).
         $middleware->web(append: [UseCustomerGuard::class]);
 
+        // Meta sets _fbp and _fbc itself, unencrypted; the server forwards them to the Conversions API (spec 18, 6.5).
+        $middleware->encryptCookies(except: ['_fbp', '_fbc']);
+
         // Signed-out staff go to the back-office login, signed-in staff skip it.
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.login') : route('auth.login'));
         $middleware->redirectUsersTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.dashboard') : route('account.home'));
