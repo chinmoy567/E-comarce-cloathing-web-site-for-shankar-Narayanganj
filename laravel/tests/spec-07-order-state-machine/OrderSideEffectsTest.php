@@ -125,6 +125,8 @@ it('never gives a coupon redemption back on cancellation or return (8.27)', func
 
 it('fails closed when a courier shipment exists and no courier port is installed (501)', function () {
     [$order] = $this->makeOrder(order: O::PROCESSING, payment: P::PAID_VERIFIED, shipment: S::CREATED);
+    // The real port is bound by the app since spec 14; remove it to prove the state machine still fails closed.
+    unset($this->app[CourierCancellationPort::class]);
 
     try {
         $this->machine()->transitionOrderStatus($order->id, O::CANCELLED, $this->asAdmin('Customer request'));

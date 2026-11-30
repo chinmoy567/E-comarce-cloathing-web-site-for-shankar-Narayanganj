@@ -48,6 +48,9 @@
         <testsuite name="spec13">
             <directory>tests/spec-13-homepage-cms</directory>
         </testsuite>
+        <testsuite name="spec14">
+            <directory>tests/spec-14-courier</directory>
+        </testsuite>
         <testsuite name="spec19">
             <directory>tests/spec-19-whatsapp</directory>
         </testsuite>

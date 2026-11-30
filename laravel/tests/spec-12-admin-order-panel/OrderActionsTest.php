@@ -185,10 +185,11 @@ describe('stock and coupon through the panel (acceptance 6, 11, tests 7, 8)', fu
         expect(DB::table('orders')->where('id', $order->id)->value('cancellation_reason'))->toBe('Out of stock');
     });
 
-    it('fails closed when the order already has a courier shipment (open question 6)', function () {
+    it('blocks cancellation when the order already has a courier parcel that cannot be cancelled (open question 6)', function () {
         [$order] = $this->makeOrder(order: O::PROCESSING, payment: P::PAID_VERIFIED, shipment: S::CREATED);
 
-        $this->postJson(panelUrl($order, '/cancel'), ['reason' => 'Late change'])->assertStatus(501);
+        // Spec 14 binds the real port: a parcel with no courier reference is refused, never silently cancelled.
+        $this->postJson(panelUrl($order, '/cancel'), ['reason' => 'Late change'])->assertStatus(409)->assertJsonPath('error.code', 'COURIER_CANCELLATION_FAILED');
         expect($this->statuses($order)['order'])->toBe('PROCESSING');
     });
 });
