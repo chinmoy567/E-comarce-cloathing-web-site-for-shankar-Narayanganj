@@ -92,9 +92,18 @@ Policy (decision O-7): **14 daily database copies on the server, plus one copy o
   `BACKUP_KEEP_DATABASE` (default 14) and copies the new dump off the server.
 - `php artisan files:backup` archives `storage/app/public` and `storage/app/private` (product images and payment
   proofs, not the backups folder) to `frabrilike-files-YYYYMMDD.tar.gz`, keeps `BACKUP_KEEP_FILES` (default 8).
-- **Off-server copy.** Define an `sftp` (or `s3`) disk in `config/filesystems.php`, with its credentials in `.env`,
-  and set `BACKUP_OFFSITE_DISK=<disk name>`. Without it the command warns on every run that the dump exists only
-  on the server. A failed off-server copy makes the command exit with an error and is logged; the local file is kept.
+- **Off-server copy (Cloudflare R2, no Amazon account).** R2 is Cloudflare's own storage and uses the S3 protocol, so the
+  `r2` disk in `config/filesystems.php` is ready. One-time setup:
+  1. Cloudflare dashboard → *R2 Object Storage* → create a bucket, for example `frabrilike-backups`. Keep it private.
+  2. *Manage R2 API Tokens* → create a token with **Object Read & Write** on that bucket only.
+     Note the Access Key ID, the Secret Access Key and the account endpoint `https://<account-id>.r2.cloudflarestorage.com`.
+  3. In the server `.env` (never in git): `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT`, and
+     `BACKUP_OFFSITE_DISK=r2`. Then `php artisan config:cache`.
+  4. Run `php artisan db:backup`. It must print **Copied off the server**, and the dump must appear in the bucket under
+     `frabrilike/`. Download it once and restore it into a scratch database to prove it is usable.
+  5. Optional: a bucket lifecycle rule that deletes objects older than 60 days, so the bucket does not grow forever.
+  Without `BACKUP_OFFSITE_DISK` the command warns on every run that the dump exists only on the server. A failed
+  off-server copy makes the command exit with an error and is logged; the local file is kept.
 - If `mysqldump` is not on the PATH of PHP on the host, set `BACKUP_MYSQLDUMP_PATH` to its full path. If PHP cannot
   run it at all, put the same command into a cPanel cron entry instead.
 - cPanel's own backups stay on as a second layer. They are not the only layer.

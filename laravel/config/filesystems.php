@@ -58,6 +58,22 @@ return [
             'report' => false,
         ],
 
+        // Cloudflare R2 (S3-compatible): the off-server home of the backups (spec 23 O-7, BACKUP_OFFSITE_DISK=r2).
+        // Endpoint looks like https://<account-id>.r2.cloudflarestorage.com. Create a bucket and an API token with
+        // Object Read & Write on that bucket only. Keep the bucket private.
+        'r2' => [
+            'driver' => 's3',
+            'key' => env('R2_ACCESS_KEY_ID'),
+            'secret' => env('R2_SECRET_ACCESS_KEY'),
+            'region' => 'auto',
+            'bucket' => env('R2_BUCKET'),
+            'endpoint' => env('R2_ENDPOINT'),
+            'use_path_style_endpoint' => true,
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),
