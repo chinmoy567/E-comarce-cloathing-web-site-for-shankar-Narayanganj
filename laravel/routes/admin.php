@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\CategoryImageController;
+use App\Http\Controllers\Admin\CouponController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\ManagerController;
 use App\Http\Controllers\Admin\PermissionCatalogueController;
@@ -94,6 +95,17 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         Route::delete('catalogue/images/{image}', [ProductImageController::class, 'destroy'])->middleware('can:product.image.manage')->name('catalogue.images.destroy');
         Route::post('catalogue/categories/{category}/image', [CategoryImageController::class, 'store'])->middleware('can:category.manage')->name('catalogue.categories.image.store');
         Route::delete('catalogue/categories/{category}/image', [CategoryImageController::class, 'destroy'])->middleware('can:category.manage')->name('catalogue.categories.image.destroy');
+
+        // Marketing / Discounts / Coupons (spec 10, 10-coupon §8.18, 06-rbac §5.18). Activate/deactivate has its own
+        // permission, so it is its own route: coupon.update alone cannot change a coupon's live status.
+        Route::get('marketing/coupons', [CouponController::class, 'index'])->middleware('can:coupon.view')->defaults('lists', true)->name('coupons.index');
+        Route::get('marketing/coupons/create', [CouponController::class, 'create'])->middleware('can:coupon.create')->name('coupons.create');
+        Route::post('marketing/coupons', [CouponController::class, 'store'])->middleware('can:coupon.create')->name('coupons.store');
+        Route::get('marketing/coupons/{coupon}', [CouponController::class, 'show'])->middleware('can:coupon.view')->whereUuid('coupon')->name('coupons.show');
+        Route::patch('marketing/coupons/{coupon}', [CouponController::class, 'update'])->middleware('can:coupon.update')->whereUuid('coupon')->name('coupons.update');
+        Route::post('marketing/coupons/{coupon}/status', [CouponController::class, 'status'])->middleware('can:coupon.status')->whereUuid('coupon')->name('coupons.status');
+        Route::delete('marketing/coupons/{coupon}', [CouponController::class, 'destroy'])->middleware('can:coupon.delete')->whereUuid('coupon')->name('coupons.destroy');
+        Route::get('marketing/coupons/{coupon}/usages', [CouponController::class, 'usages'])->middleware('can:coupon.usage.view')->defaults('lists', true)->whereUuid('coupon')->name('coupons.usages');
 
         // Private files: the permission depends on the file's owner, so it is checked inside the controller.
         Route::get('storage/private/{objectId}/url', PrivateFileUrlController::class)->whereUuid('objectId')->name('storage.private.url');
