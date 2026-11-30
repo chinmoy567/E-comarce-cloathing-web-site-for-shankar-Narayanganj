@@ -7,6 +7,7 @@ use App\Exceptions\ServiceUnavailable;
 use App\Models\ShippingRate;
 use App\Models\ShippingZone;
 use App\Support\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -38,11 +39,20 @@ final class ShippingCalculator
 
         $rate = ShippingRate::query()
             ->where('zone_id', $zone->id)
-            ->where('effective_from', '<=', $input->now)
+            ->where('effective_from', '<=', self::bindable($input->now))
             ->orderByDesc('effective_from')->orderByDesc('created_at')->orderByDesc('id')
             ->first() ?? throw ServiceUnavailable::withCode('SHIPPING_NOT_CONFIGURED', 'Delivery charge is not configured.');
 
         return $this->apply($zone, $rate, $input->merchandiseSubtotal);
+    }
+
+    /**
+     * A timestamp for a datetime(6) comparison. The query builder binds a Carbon at whole-second precision, which
+     * would hide a rate saved a few milliseconds ago until the next second; the microseconds are kept explicitly.
+     */
+    public static function bindable(\DateTimeInterface $at): string
+    {
+        return CarbonImmutable::instance($at)->utc()->format('Y-m-d H:i:s.u');
     }
 
     /** The key under which a district is matched and tallied: case- and space-insensitive. */

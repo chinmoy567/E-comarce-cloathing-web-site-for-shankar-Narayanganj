@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\PermissionCatalogueController;
 use App\Http\Controllers\Admin\PrivateFileUrlController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ProductImageController;
+use App\Http\Controllers\Admin\ShippingController;
 use App\Http\Controllers\Admin\VariantController;
 use App\Http\Middleware\EnsureActiveStaff;
 use App\Http\Middleware\RequirePasswordChanged;
@@ -106,6 +107,17 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         Route::post('marketing/coupons/{coupon}/status', [CouponController::class, 'status'])->middleware('can:coupon.status')->whereUuid('coupon')->name('coupons.status');
         Route::delete('marketing/coupons/{coupon}', [CouponController::class, 'destroy'])->middleware('can:coupon.delete')->whereUuid('coupon')->name('coupons.destroy');
         Route::get('marketing/coupons/{coupon}/usages', [CouponController::class, 'usages'])->middleware('can:coupon.usage.view')->defaults('lists', true)->whereUuid('coupon')->name('coupons.usages');
+
+        // Settings / Shipping (spec 21). Every route is system.configure (Admin only by default): what customers are
+        // charged for delivery. There is no delete route: a rate is superseded by a newer one, never changed or removed.
+        Route::get('settings/shipping', [ShippingController::class, 'index'])->middleware('can:system.configure')->defaults('lists', true)->name('shipping.index');
+        Route::get('settings/shipping/zones/create', [ShippingController::class, 'create'])->middleware('can:system.configure')->name('shipping.create');
+        Route::post('settings/shipping/zones', [ShippingController::class, 'store'])->middleware('can:system.configure')->name('shipping.store');
+        Route::get('settings/shipping/zones/{zone}', [ShippingController::class, 'show'])->middleware('can:system.configure')->defaults('lists', true)->whereUuid('zone')->name('shipping.show');
+        Route::patch('settings/shipping/zones/{zone}', [ShippingController::class, 'update'])->middleware('can:system.configure')->whereUuid('zone')->name('shipping.update');
+        Route::post('settings/shipping/zones/{zone}/make-default', [ShippingController::class, 'makeDefault'])->middleware('can:system.configure')->whereUuid('zone')->name('shipping.default');
+        Route::post('settings/shipping/zones/{zone}/rates', [ShippingController::class, 'storeRate'])->middleware('can:system.configure')->whereUuid('zone')->name('shipping.rates.store');
+        Route::post('settings/shipping/unmatched', [ShippingController::class, 'assignDistrict'])->middleware('can:system.configure')->name('shipping.unmatched.assign');
 
         // Private files: the permission depends on the file's owner, so it is checked inside the controller.
         Route::get('storage/private/{objectId}/url', PrivateFileUrlController::class)->whereUuid('objectId')->name('storage.private.url');

@@ -41,6 +41,9 @@
                         @can('coupon.view')
                             <a href="{{ route('admin.coupons.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Coupons</a>
                         @endcan
+                        @can('system.configure')
+                            <a href="{{ route('admin.shipping.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Shipping</a>
+                        @endcan
                         @can('user.manager.create')
                             <a href="{{ route('admin.managers.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Managers</a>
                         @endcan

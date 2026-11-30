@@ -489,4 +489,142 @@ Alpine.data('couponForm', () => ({
     },
 }));
 
+// Shipping rate form (spec 21): show the charge and the threshold only for the strategies that use them. The server
+// enforces the same all-or-nothing rule; this only keeps a hidden field from being sent with a stale value.
+Alpine.data('rateFields', () => ({
+    strategy: 'FLAT',
+    init() {
+        this.strategy = this.$el.dataset.strategy || 'FLAT';
+    },
+    choose(event) {
+        this.strategy = event.target.value;
+        if (this.strategy === 'FREE') this.$refs.charge.value = '';
+        if (this.strategy !== 'FREE_OVER_THRESHOLD') this.$refs.threshold.value = '';
+    },
+    get showCharge() {
+        return this.strategy !== 'FREE';
+    },
+    get isThreshold() {
+        return this.strategy === 'FREE_OVER_THRESHOLD';
+    },
+}));
+
+// "This changes what customers are charged from now on" confirmation (spec 21). It shows the typed values for the admin
+// to read; it prices nothing. Without JavaScript the form simply posts. Escape closes it; Tab stays inside it.
+const takaText = (value) => {
+    const n = Number(value);
+    return value === '' || value === undefined || Number.isNaN(n)
+        ? '(not a number)'
+        : '৳' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+Alpine.data('confirmRate', () => ({
+    busy: false,
+    shown: false,
+    currentText: '',
+    nextText: '',
+    ask() {
+        const form = this.$root;
+        const strategy = form.elements.strategy.value;
+        const charge = form.elements.flat_amount.value.trim();
+        const threshold = form.elements.free_over_amount.value.trim();
+        this.currentText = form.dataset.current || '';
+        this.nextText =
+            strategy === 'FREE'
+                ? 'Free'
+                : strategy === 'FLAT'
+                  ? 'Flat ' + takaText(charge)
+                  : 'Free over ' + takaText(threshold) + ', otherwise ' + takaText(charge);
+        this.shown = true;
+        this.$nextTick(() => this.$refs.cancel.focus());
+    },
+    close() {
+        this.shown = false;
+    },
+    trap(event) {
+        event.preventDefault();
+        (document.activeElement === this.$refs.cancel ? this.$refs.confirm : this.$refs.cancel).focus();
+    },
+    confirm() {
+        this.busy = true;
+        this.$root.submit();
+    },
+}));
+
+// Delivery estimate on the cart (spec 21). It sends the district and area type the visitor chose and shows the server's
+// answer; it never adds, rounds or guesses an amount. The choice survives the cart re-render in sessionStorage. A newer
+// request cancels an older one, so a slow earlier answer can never overwrite a newer one.
+const SHIPPING_KEY = 'frabrilike.cartDelivery';
+const bdt = (amount) => '৳ ' + Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+Alpine.data('shippingEstimate', () => ({
+    district: '',
+    areaType: '',
+    line: 'Calculated at checkout',
+    zone: '',
+    hint: '',
+    error: '',
+    busy: false,
+    timer: null,
+    controller: null,
+    init() {
+        try {
+            const saved = JSON.parse(window.sessionStorage.getItem(SHIPPING_KEY) || 'null');
+            if (saved && saved.district && saved.areaType) {
+                this.district = saved.district;
+                this.areaType = saved.areaType;
+                this.$nextTick(() => this.fetchQuote());
+            }
+        } catch (e) {
+            /* storage unavailable: the visitor simply chooses again */
+        }
+    },
+    changed() {
+        try {
+            window.sessionStorage.setItem(SHIPPING_KEY, JSON.stringify({ district: this.district, areaType: this.areaType }));
+        } catch (e) {
+            /* ignore */
+        }
+        clearTimeout(this.timer);
+        if (!this.district || !this.areaType) {
+            this.reset();
+            return;
+        }
+        this.timer = setTimeout(() => this.fetchQuote(), 300);
+    },
+    reset() {
+        if (this.controller) this.controller.abort();
+        this.line = 'Calculated at checkout';
+        this.zone = '';
+        this.hint = '';
+        this.error = '';
+        this.busy = false;
+    },
+    async fetchQuote() {
+        if (this.controller) this.controller.abort();
+        this.controller = new AbortController();
+        const mine = this.controller;
+        this.busy = true;
+        this.line = 'Calculating…'; // never keep showing a stale figure for a new address
+        this.zone = '';
+        this.hint = '';
+        this.error = '';
+        try {
+            const data = await window.api('/api/checkout/validate', {
+                method: 'POST',
+                body: { delivery: { district: this.district, areaUnitType: this.areaType } },
+                signal: mine.signal,
+            });
+            if (mine !== this.controller) return;
+            this.line = data.shipping.freeShippingApplied ? 'Free' : bdt(data.shippingAmount);
+            this.zone = 'Delivery to ' + data.shipping.zoneName;
+            this.hint = data.shipping.freeShippingRemaining !== null ? 'Add ' + bdt(data.shipping.freeShippingRemaining) + ' more for free delivery' : '';
+        } catch (e) {
+            if (e && e.name === 'AbortError') return;
+            if (mine !== this.controller) return;
+            this.line = 'Calculated at checkout';
+            this.error = e && e.status === 429 ? 'Could not update the delivery charge. Try again in a moment.' : 'Delivery charge unavailable right now. It will be calculated at checkout.';
+        }
+        if (mine === this.controller) this.busy = false;
+    },
+}));
+
 Alpine.start();
