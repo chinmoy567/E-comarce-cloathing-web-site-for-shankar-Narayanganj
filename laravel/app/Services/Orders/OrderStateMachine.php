@@ -320,7 +320,9 @@ final class OrderStateMachine
     {
         $shipment = Shipment::query()->where('order_id', $order->id)->lockForUpdate()->first();
         if ($shipment === null || ! in_array($shipment->shipment_status, [
-            ShipmentStatus::CREATED, ShipmentStatus::SHIPPED, ShipmentStatus::IN_TRANSIT,
+            // CREATING counts too: a parcel may be coming into existence right now, so the port blocks the cancellation
+            // instead of letting it race the courier call (spec 14).
+            ShipmentStatus::CREATING, ShipmentStatus::CREATED, ShipmentStatus::SHIPPED, ShipmentStatus::IN_TRANSIT,
             ShipmentStatus::OUT_FOR_DELIVERY, ShipmentStatus::DELIVERY_FAILED,
         ], true)) {
             return;
@@ -332,7 +334,8 @@ final class OrderStateMachine
 
         $outcome = app(CourierCancellationPort::class)->cancel($shipment);
         if (! $outcome->cancelled) {
-            throw Conflict::withCode('COURIER_CANCELLATION_FAILED', 'The courier could not cancel the shipment, so the order was not cancelled.');
+            $why = $outcome->reason !== null ? ' '.$outcome->reason : '';
+            throw Conflict::withCode('COURIER_CANCELLATION_FAILED', 'The courier could not cancel the shipment, so the order was not cancelled.'.$why);
         }
     }
 

@@ -72,9 +72,15 @@ final class SafeHttp
     /** @return list<string> */
     public static function allowedHosts(): array
     {
+        // The extra allowlist plus the host of each configured provider base URL (spec 14).
+        $providers = array_map(
+            fn (string $key) => parse_url((string) config("services.{$key}.base_url", ''), PHP_URL_HOST),
+            ['pathao', 'steadfast'],
+        );
+
         return array_values(array_unique(array_filter(array_map(
             fn ($h) => strtolower(trim((string) $h)),
-            (array) config('services.outbound_hosts', []),
+            [...(array) config('services.outbound_hosts', []), ...$providers],
         ))));
     }
 

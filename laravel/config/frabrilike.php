@@ -117,6 +117,18 @@ return [
         'stale_hours' => (int) env('STALE_ORDER_HOURS', 24),
     ],
 
+    /*
+    | Spec 14: courier shipments. A CREATING row older than creating_timeout_minutes means the process died
+    | mid-call, so it is recovered to CREATION_FAILED (outcome unknown). The weight is the fallback when a
+    | product has none (04-courier 4.2). call_timeout is the limit for ONE provider call; it stays well below
+    | max_execution_time (30 s) because Pathao needs a token call before the order call.
+    */
+    'courier' => [
+        'default_parcel_weight_grams' => (int) env('DEFAULT_PARCEL_WEIGHT_GRAMS', 500),
+        'creating_timeout_minutes' => (int) env('SHIPMENT_CREATING_TIMEOUT_MINUTES', 10),
+        'call_timeout_seconds' => (int) env('COURIER_CALL_TIMEOUT_SECONDS', 12),
+    ],
+
     'pagination' => [
         'default_page_size' => 20,
         'max_page_size' => 100,

@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Auth\RoleScopedUserProvider;
+use App\Contracts\CourierCancellationPort;
 use App\Enums\PermissionKey;
 use App\Models\Category;
 use App\Models\Product;
@@ -11,6 +12,10 @@ use App\Models\ProductAttributeValue;
 use App\Models\ProductVariant;
 use App\Models\User;
 use App\Services\Catalogue\PublicProductService;
+use App\Services\Courier\Adapters\PathaoAdapter;
+use App\Services\Courier\Adapters\SteadfastAdapter;
+use App\Services\Courier\CourierRegistry;
+use App\Services\Courier\ShipmentCourierCancellation;
 use App\Services\Auth\PermissionService;
 use App\Support\RateLimits;
 use App\Support\RequiredConfig;
@@ -24,7 +29,18 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // Spec 14: the courier registry maps couriers.adapter_key to an adapter class. A third courier is one class
+        // registered here plus a `couriers` row; nothing else changes (04-courier 4.9).
+        $this->app->singleton(CourierRegistry::class, function () {
+            $registry = new CourierRegistry;
+            $registry->register(new PathaoAdapter);
+            $registry->register(new SteadfastAdapter);
+
+            return $registry;
+        });
+
+        // 07-order-state-machine 5.21.7: cancelling an order whose parcel exists calls the courier first.
+        $this->app->bind(CourierCancellationPort::class, ShipmentCourierCancellation::class);
     }
 
     public function boot(): void
