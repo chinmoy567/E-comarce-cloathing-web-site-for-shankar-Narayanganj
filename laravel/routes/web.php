@@ -6,14 +6,17 @@ use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ShippingController;
 use App\Http\Controllers\PrivateFileController;
 use App\Http\Controllers\Storefront\AccountController;
+use App\Http\Controllers\Storefront\AccountOrdersController;
 use App\Http\Controllers\Storefront\AuthController;
 use App\Http\Controllers\Storefront\CartPageController;
 use App\Http\Controllers\Storefront\CatalogueController;
 use App\Http\Controllers\Storefront\CheckoutController;
 use App\Http\Controllers\Storefront\HomeController;
+use App\Http\Controllers\Storefront\OrderLookupController;
 use App\Http\Controllers\Storefront\ProductController;
 use App\Http\Controllers\Storefront\RobotsController;
 use App\Http\Controllers\Storefront\SitemapController;
+use App\Http\Controllers\Storefront\TrackOrderController;
 use App\Http\Controllers\Storefront\WishlistController;
 use App\Http\Middleware\LimitCouponGuessing;
 use Illuminate\Support\Facades\Route;
@@ -89,6 +92,20 @@ Route::get('api/checkout/config', [OrderController::class, 'config'])->name('api
 Route::post('api/orders', [OrderController::class, 'store'])->name('api.orders.store');
 Route::post('api/orders/{orderNumber}/payment-submission', [OrderController::class, 'submitPayment'])->where('orderNumber', '[A-Za-z0-9-]{6,40}')->middleware('throttle:payment-submission')->name('api.orders.payment');
 
+/*
+| Track Order and the guest order lookup (spec 15). Two features, never merged (04-courier 4.14.1): different identifiers
+| (the courier's tracking id vs the store Order Number + phone), different limiters, different pages. Both are public by
+| design: no session check, no login redirect. Lookups are POST so identifiers never reach a URL, and the result renders
+| in the response itself. The prefill route is for a signed-in customer's own order and stores the id in the session once.
+*/
+Route::name('storefront.')->group(function () {
+    Route::get('track-order', [TrackOrderController::class, 'show'])->name('track-order');
+    Route::post('track-order', [TrackOrderController::class, 'lookup'])->middleware('throttle:track-order')->name('track-order.lookup');
+    Route::post('track-order/prefill', [TrackOrderController::class, 'prefill'])->middleware(['auth:customer', 'throttle:auth-ceiling'])->name('track-order.prefill');
+    Route::get('orders/lookup', [OrderLookupController::class, 'show'])->name('order-lookup');
+    Route::post('orders/lookup', [OrderLookupController::class, 'lookup'])->middleware(['lockout:guest-order-lookup', 'throttle:guest-order-lookup'])->name('order-lookup.lookup');
+});
+
 // Private files (payment screenshots, spec 06): only through a signed, expiring link.
 Route::get('files/private/{objectId}', PrivateFileController::class)->whereUuid('objectId')->middleware('signed')->name('files.private');
 
@@ -133,7 +150,8 @@ Route::prefix('account')->name('account.')->middleware(['auth:customer', 'thrott
     Route::post('phone-change/confirm', [AccountController::class, 'confirmPhoneChange'])->middleware('throttle:otp-verify')->name('phone.confirm');
     Route::get('email', [AccountController::class, 'showEmail'])->name('email');
     Route::post('email-change/request', [AccountController::class, 'requestEmailChange'])->middleware('throttle:otp-request')->name('email.request');
-    Route::get('orders', [AccountController::class, 'orders'])->name('orders');
+    Route::get('orders', [AccountOrdersController::class, 'index'])->name('orders');
+    Route::get('orders/{orderNumber}', [AccountOrdersController::class, 'show'])->where('orderNumber', '[A-Za-z0-9-]{6,40}')->name('orders.show');
 
     // Wishlist (spec 09): registered customers only. A signed-out tap is sent to sign in and returned.
     Route::get('wishlist', [WishlistController::class, 'index'])->name('wishlist');

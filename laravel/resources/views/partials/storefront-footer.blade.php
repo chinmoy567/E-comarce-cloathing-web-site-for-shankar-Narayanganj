@@ -3,7 +3,7 @@
         <p>&copy; {{ now('Asia/Dhaka')->year }} {{ config('site.name') }} &middot; {{ config('site.domain') }}</p>
         <nav aria-label="Footer" class="flex flex-wrap gap-x-lg gap-y-sm font-semibold">
             <a href="{{ route('storefront.products') }}" class="hover:text-primary">All products</a>
-            <a href="{{ url('/track-order') }}" class="hover:text-primary">Track Order</a>
+            <a href="{{ route('storefront.track-order') }}" class="hover:text-primary">Track Order</a>
         </nav>
     </div>
 </footer>

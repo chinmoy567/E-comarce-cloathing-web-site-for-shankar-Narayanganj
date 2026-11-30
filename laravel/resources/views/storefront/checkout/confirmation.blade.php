@@ -81,7 +81,13 @@
         </div>
 
         <div class="mt-lg space-y-sm text-center text-sm text-text-secondary">
-            <p>You can track your shipment once it has been created by the courier.</p>
+            {{-- 4.14.7: no promise of tracking before a parcel exists; the lookup works now, Track Order once it ships. --}}
+            <p>You can track your shipment once it has been created by the courier. Until then, check your order any time with your Order Number and phone number.</p>
+            <p>
+                <a href="{{ route('storefront.order-lookup') }}" class="inline-flex min-h-11 items-center font-semibold text-primary underline">Look up your order</a>
+                <span aria-hidden="true">&middot;</span>
+                <a href="{{ route('storefront.track-order') }}" class="inline-flex min-h-11 items-center font-semibold text-primary underline">Track Order</a>
+            </p>
             <a href="{{ route('storefront.products') }}" class="inline-flex min-h-11 items-center justify-center rounded border border-border bg-white px-2xl font-semibold text-text-primary hover:bg-surface">Continue Shopping</a>
         </div>
     </section>

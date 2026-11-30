@@ -162,12 +162,6 @@ final class AccountController extends Controller
         return redirect($target)->with($ok ? 'status' : 'error', $ok ? 'Your email address has been confirmed.' : 'That confirmation link is invalid or has expired.');
     }
 
-    /** Order history: the list itself arrives with spec 15 (customer order endpoints). */
-    public function orders(Request $request): View
-    {
-        return view('storefront.account.orders', $this->profile($request));
-    }
-
     /** Business refusals re-show the form with the message; API callers get the error envelope. */
     private function phoneFailure(Request $request, AppException $e): RedirectResponse
     {

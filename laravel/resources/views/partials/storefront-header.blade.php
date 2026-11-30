@@ -15,7 +15,7 @@
             @foreach (array_slice($navCategories, 0, 5) as $category)
                 <a href="{{ route('storefront.category', $category['slug']) }}" class="text-text-primary hover:text-primary">{{ $category['name'] }}</a>
             @endforeach
-            <a href="{{ url('/track-order') }}" class="text-text-primary hover:text-primary">Track Order</a>
+            <a href="{{ route('storefront.track-order') }}" class="text-text-primary hover:text-primary">Track Order</a>
         </nav>
 
         <form action="{{ route('storefront.search') }}" method="GET" role="search" class="ml-auto hidden w-64 md:block md:mr-sm">
@@ -56,7 +56,7 @@
                 @endforeach
             @endforeach
             <div class="mt-lg border-t border-border pt-lg">
-                <a href="{{ url('/track-order') }}" class="block min-h-11 py-md font-semibold text-text-primary">Track Order</a>
+                <a href="{{ route('storefront.track-order') }}" class="block min-h-11 py-md font-semibold text-text-primary">Track Order</a>
                 <a href="{{ auth('customer')->check() ? route('account.home') : route('auth.login') }}" class="block min-h-11 py-md font-semibold text-text-primary">{{ auth('customer')->check() ? 'My account' : 'Sign in' }}</a>
             </div>
         </nav>

@@ -37,8 +37,8 @@ final class RateLimits
         'admin-login' => [['user_identifier'], 'lower', 'admin.auth.login'],
         'otp-request' => [['phone', 'phone_number', 'email'], 'phone', null],
         'otp-verify' => [['otp_id', 'phone', 'phone_number', 'email'], 'lower', null],
-        'guest-order-lookup' => [['order_number', 'orderNumber'], 'upper', null],
-        'track-order' => [['tracking_id', 'trackingId', 'tracking_code', 'order_number'], 'upper', null],
+        'guest-order-lookup' => [['order_number', 'orderNumber'], 'upper', 'storefront.order-lookup'],
+        'track-order' => [['tracking_id', 'trackingId', 'tracking_code', 'order_number'], 'upper', 'storefront.track-order'],
     ];
 
     /** Limiters whose rejections repeat constantly under flood; logged at most once a minute per source. */

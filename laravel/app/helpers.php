@@ -32,3 +32,11 @@ if (! function_exists('format_bdt')) {
         return '৳ '.number_format((float) $amount, 2, '.', ',');
     }
 }
+
+if (! function_exists('status_label')) {
+    /** The customer-facing label of an order, payment or shipment status enum value (03-payment-order 3.6 to 3.8). */
+    function status_label(BackedEnum|string|null $status): string
+    {
+        return \App\Support\StatusLabels::for($status);
+    }
+}
