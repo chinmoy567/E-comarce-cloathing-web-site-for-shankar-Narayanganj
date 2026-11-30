@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\CartController;
+use App\Http\Controllers\Api\CouponController;
 use App\Http\Controllers\PrivateFileController;
 use App\Http\Controllers\Storefront\AccountController;
 use App\Http\Controllers\Storefront\AuthController;
@@ -50,6 +51,19 @@ Route::prefix('cart')->name('cart.')->group(function () {
     Route::delete('items/{variantId}', [CartController::class, 'remove'])->whereUuid('variantId')->name('items.remove');
     Route::delete('/', [CartController::class, 'clear'])->name('clear');
 });
+
+/*
+| Coupons (spec 10). Public: guests apply coupons too (10-coupon §8.1). The validate route is a preview that writes
+| nothing; the cart routes keep only the applied code string. All three take a code and nothing else, and share the
+| coupon-validate limiter (per visitor and per IP) against code guessing (§8.28).
+*/
+Route::post('api/coupons/validate', [CouponController::class, 'validate'])->middleware('throttle:coupon-validate')->name('api.coupons.validate');
+Route::middleware('throttle:coupon-validate')->group(function () {
+    Route::post('api/cart/coupon', [CouponController::class, 'apply'])->name('api.cart.coupon.apply');
+    Route::post('cart/coupon', [CouponController::class, 'apply'])->name('cart.coupon.apply');
+});
+Route::delete('api/cart/coupon', [CouponController::class, 'remove'])->name('api.cart.coupon.remove');
+Route::delete('cart/coupon', [CouponController::class, 'remove'])->name('cart.coupon.remove');
 
 // Private files (payment screenshots, spec 06): only through a signed, expiring link.
 Route::get('files/private/{objectId}', PrivateFileController::class)->whereUuid('objectId')->middleware('signed')->name('files.private');

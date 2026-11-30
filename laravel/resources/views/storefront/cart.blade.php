@@ -11,7 +11,7 @@
         Every number on this page was computed by the server (CartPricingService). Alpine.js only sends a change
         and then swaps in the freshly rendered #cart-region; it never adds up a price (frontend skill §2).
     --}}
-    <div class="mx-auto max-w-page px-lg py-lg" x-data="cartPage">
+    <div class="mx-auto max-w-page px-lg py-lg" x-data="cartPage" x-on:coupon-changed.window="refresh">
         <h1 class="text-xl font-bold text-text-primary">Cart</h1>
 
         <p x-show="error" x-cloak x-text="error" role="alert" class="mt-md rounded border border-error bg-white px-lg py-md text-sm text-error"></p>

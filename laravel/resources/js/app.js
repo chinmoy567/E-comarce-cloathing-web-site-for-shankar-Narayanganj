@@ -423,4 +423,70 @@ Alpine.data('cartPage', () => ({
     },
 }));
 
+// Apply or remove a coupon on the cart page (spec 10). It sends the code and nothing else, then asks the cart page to
+// re-render: the discount shown is always the server's, never worked out here. The server re-validates at checkout.
+Alpine.data('couponBox', () => ({
+    busy: false,
+    message: '',
+    async apply() {
+        const code = this.$refs.code.value.trim();
+        if (this.busy) return;
+        if (code === '') {
+            this.message = 'Enter a coupon code.';
+            return;
+        }
+        const applied = this.$root.dataset.applied;
+        if (applied && applied.toUpperCase() !== code.toUpperCase() && !window.confirm('Replace ' + applied + ' with ' + code.toUpperCase() + '?')) {
+            return;
+        }
+        this.busy = true;
+        this.message = '';
+        try {
+            const result = await window.api('/api/cart/coupon', { method: 'POST', body: { code } });
+            if (result.valid) {
+                window.dispatchEvent(new CustomEvent('coupon-changed'));
+            } else {
+                this.message = result.message;
+            }
+        } catch (e) {
+            this.message = e.message;
+        }
+        this.busy = false;
+    },
+    async remove() {
+        if (this.busy) return;
+        this.busy = true;
+        try {
+            await window.api('/api/cart/coupon', { method: 'DELETE' });
+            window.dispatchEvent(new CustomEvent('coupon-changed'));
+        } catch (e) {
+            this.message = e.message;
+        }
+        this.busy = false;
+    },
+}));
+
+// Coupon form (spec 10, 10-coupon §8.4b): a maximum discount applies only to a percentage coupon, so picking a fixed
+// amount hides and clears it. The server rejects the combination either way.
+Alpine.data('couponForm', () => ({
+    busy: false,
+    type: '',
+    init() {
+        this.type = this.$el.dataset.type || 'PERCENTAGE';
+    },
+    choose(event) {
+        this.type = event.target.value;
+        if (this.type !== 'PERCENTAGE') this.$refs.maximum.value = '';
+    },
+    start() {
+        this.busy = true;
+    },
+    get isPercentage() {
+        return this.type === 'PERCENTAGE';
+    },
+    get valueLabel() {
+        return this.type === 'PERCENTAGE' ? 'Discount (%)' : 'Discount amount (৳)';
+    },
+}));
+
 Alpine.start();
