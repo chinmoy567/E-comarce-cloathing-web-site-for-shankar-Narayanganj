@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CouponController;
+use App\Http\Controllers\Api\ShippingController;
 use App\Http\Controllers\PrivateFileController;
 use App\Http\Controllers\Storefront\AccountController;
 use App\Http\Controllers\Storefront\AuthController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\Storefront\ProductController;
 use App\Http\Controllers\Storefront\RobotsController;
 use App\Http\Controllers\Storefront\SitemapController;
 use App\Http\Controllers\Storefront\WishlistController;
+use App\Http\Middleware\LimitCouponGuessing;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -64,6 +66,14 @@ Route::middleware('throttle:coupon-validate')->group(function () {
 });
 Route::delete('api/cart/coupon', [CouponController::class, 'remove'])->name('api.cart.coupon.remove');
 Route::delete('cart/coupon', [CouponController::class, 'remove'])->name('cart.coupon.remove');
+
+/*
+| Shipping (spec 21). Public and advisory: the quote and the checkout preview are computed by the server from the
+| server-side cart, and createOrder() recomputes at order time. Both sit under the global public-ceiling limiter.
+| A coupon code on the preview also meets the coupon-validate limiter (LimitCouponGuessing).
+*/
+Route::get('api/shipping/quote', [ShippingController::class, 'quote'])->name('api.shipping.quote');
+Route::post('api/checkout/validate', [ShippingController::class, 'validateCheckout'])->middleware(LimitCouponGuessing::class)->name('api.checkout.validate');
 
 // Private files (payment screenshots, spec 06): only through a signed, expiring link.
 Route::get('files/private/{objectId}', PrivateFileController::class)->whereUuid('objectId')->middleware('signed')->name('files.private');
