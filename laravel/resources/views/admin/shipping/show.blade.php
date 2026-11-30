@@ -25,8 +25,8 @@
             <div class="mt-md md:w-56"><x-button type="submit">Review change</x-button></div>
 
             <div x-show="shown" x-cloak role="dialog" aria-modal="true" aria-labelledby="confirm-title" x-on:keydown.tab="trap"
-                 class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-lg">
-                <div class="w-full max-w-md rounded bg-white p-lg shadow-lg">
+                 class="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,0,0,0.5)] p-lg">
+                <div class="w-full max-w-[28rem] rounded bg-white p-lg shadow-lg">
                     <h3 id="confirm-title" class="text-lg font-bold text-text-primary">Apply new rate?</h3>
                     <p class="mt-sm text-sm text-text-secondary">Now: <span class="font-semibold text-text-primary" x-text="currentText"></span></p>
                     <p class="text-sm text-text-secondary">New: <span class="font-semibold text-text-primary" x-text="nextText"></span></p>

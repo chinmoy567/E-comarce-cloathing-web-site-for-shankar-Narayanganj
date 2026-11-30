@@ -19,11 +19,9 @@
                 <dd data-discounted-subtotal class="text-base font-bold text-text-primary">{{ format_bdt($coupon['discountedSubtotal']) }}</dd>
             </div>
         @endif
-        <div class="flex items-baseline justify-between">
-            <dt class="text-text-secondary">Shipping</dt>
-            <dd class="text-text-secondary">Calculated at checkout</dd>
-        </div>
     </dl>
+
+    <x-shipping-estimate :districts="$cart['districts'] ?? []" :registered="$cart['registered'] ?? false" />
 
     <x-coupon-box :coupon="$coupon" :error="$cart['couponError'] ?? null" />
 

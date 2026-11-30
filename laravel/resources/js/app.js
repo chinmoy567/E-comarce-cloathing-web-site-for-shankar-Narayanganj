@@ -566,6 +566,11 @@ Alpine.data('shippingEstimate', () => ({
     timer: null,
     controller: null,
     init() {
+        // A signed-in customer is priced on their saved address: no chooser, no body.
+        if (this.$el.dataset.registered === '1') {
+            this.$nextTick(() => this.fetchQuote());
+            return;
+        }
         try {
             const saved = JSON.parse(window.sessionStorage.getItem(SHIPPING_KEY) || 'null');
             if (saved && saved.district && saved.areaType) {
@@ -610,7 +615,7 @@ Alpine.data('shippingEstimate', () => ({
         try {
             const data = await window.api('/api/checkout/validate', {
                 method: 'POST',
-                body: { delivery: { district: this.district, areaUnitType: this.areaType } },
+                body: this.$el.dataset.registered === '1' ? {} : { delivery: { district: this.district, areaUnitType: this.areaType } },
                 signal: mine.signal,
             });
             if (mine !== this.controller) return;

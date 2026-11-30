@@ -165,6 +165,8 @@ describe('forced password change (acceptance 6)', function () {
 
 describe('guard separation (§2.4, test 11)', function () {
     it('redirects a customer-only session to the back-office login on every /admin route', function () {
+        // One request per admin route: the route count has outgrown the 60-a-minute public ceiling, which is not under test here.
+        config(['frabrilike.rate_limits.public-ceiling.ip_max' => 100000]);
         $customer = User::factory()->customer()->create();
 
         $routes = collect(Route::getRoutes()->getRoutes())->filter(fn ($r) => str_starts_with($r->uri(), 'admin') && $r->uri() !== 'admin/login');

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Storefront;
 
 use App\Http\Controllers\Controller;
+use App\Models\GeoDistrict;
 use App\Services\Cart\CartPricingService;
 use App\Services\Cart\CartService;
 use App\Services\Coupons\CartCouponService;
@@ -28,6 +29,12 @@ final class CartPageController extends Controller
         $view = $cart === null
             ? ['lines' => [], 'itemCount' => 0, 'merchandiseSubtotal' => '0.00', 'hasUnavailableLines' => false, 'currency' => 'BDT', 'version' => 0]
             : $this->pricing->view($cart->id) + ['version' => $this->carts->version($cart->id)];
+
+        // The delivery-estimate chooser: every district name once, in order (names are the ones the shipping zones match).
+        $view['districts'] = GeoDistrict::query()->distinct()->orderBy('name')->pluck('name')->all();
+
+        // A signed-in customer is priced on their saved address (spec 21), so the chooser is for guests only.
+        $view['registered'] = $request->user('customer') !== null;
 
         $applied = $this->coupons->current($request);
         $result = $applied['result'];
