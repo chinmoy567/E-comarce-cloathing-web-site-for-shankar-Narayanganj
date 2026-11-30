@@ -899,7 +899,7 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 17: Courier: Pathao, Steadfast (spec 14)
 - [x] Step 18: Tracking and guest lookup (spec 15)
 - [x] Step 19: Risk check (spec 16)
-- [ ] Step 20: Homepage CMS (spec 17)
+- [x] Step 20: Homepage CMS (spec 17) — 1932 tests pass, browser check passed, pushed
 - [ ] Step 21: Meta Pixel and CAPI (spec 18)
 - [ ] Step 22: Reports (spec 20)
 - [ ] Step 23: Scheduler, backups, deployment (spec 23 §10)
