@@ -11,6 +11,7 @@ use App\Models\ProductAttribute;
 use App\Models\ProductAttributeValue;
 use App\Models\ProductVariant;
 use App\Models\User;
+use App\Services\Auth\PermissionService;
 use App\Services\Catalogue\PublicProductService;
 use App\Services\Courier\Adapters\PathaoAdapter;
 use App\Services\Courier\Adapters\SteadfastAdapter;
@@ -18,13 +19,13 @@ use App\Services\Courier\CourierRegistry;
 use App\Services\Courier\ShipmentCourierCancellation;
 use App\Services\Fraud\Providers\BdCourierProvider;
 use App\Services\Fraud\Providers\RiskCheckProvider;
-use App\Services\Auth\PermissionService;
 use App\Support\RateLimits;
 use App\Support\RequiredConfig;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\View;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -53,6 +54,12 @@ class AppServiceProvider extends ServiceProvider
         // Fail fast, naming the missing env key (never its value).
         if (! RequiredConfig::shouldSkip($this->app->runningInConsole(), $_SERVER['argv'] ?? [])) {
             RequiredConfig::check();
+        }
+
+        // Spec 23 O-5: behind Cloudflare the real client IP arrives in X-Forwarded-For. Empty trusts no proxy.
+        $proxies = config('frabrilike.trusted_proxies');
+        if ($proxies !== []) {
+            TrustProxies::at($proxies === ['*'] ? '*' : $proxies);
         }
 
         // Named rate limiters (spec 04), mounted as throttle:<name>.

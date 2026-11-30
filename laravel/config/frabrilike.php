@@ -156,8 +156,28 @@ return [
         'timezone' => 'Asia/Dhaka',
     ],
 
+    // Spec 23 O-5: proxies whose X-Forwarded-* headers are believed. Comma-separated IPs/CIDRs, or * (only when the
+    // origin accepts traffic from Cloudflare alone). Empty trusts none, so rate limits see the proxy's IP.
+    'trusted_proxies' => array_values(array_filter(array_map('trim', explode(',', (string) env('TRUSTED_PROXIES', ''))))),
+
     'pagination' => [
         'default_page_size' => 20,
         'max_page_size' => 100,
+    ],
+
+    // Spec 23 §10 / O-7: 14 daily copies kept on the server, plus one copy off the server.
+    'backup' => [
+        // The Laravel disk the dumps and archives are written to (private: never web-served).
+        'disk' => 'private',
+        'directory' => 'backups',
+        'keep_database' => (int) env('BACKUP_KEEP_DATABASE', 14),
+        'keep_files' => (int) env('BACKUP_KEEP_FILES', 8),
+        // Full path to the dump binary. Empty means "mysqldump" from PATH.
+        'mysqldump_path' => env('BACKUP_MYSQLDUMP_PATH'),
+        'dump_timeout' => (int) env('BACKUP_DUMP_TIMEOUT', 300),
+        // Name of a disk in config/filesystems.php (an sftp or s3 disk). Empty = no off-server copy.
+        'offsite_disk' => env('BACKUP_OFFSITE_DISK'),
+        'offsite_directory' => env('BACKUP_OFFSITE_DIRECTORY', 'frabrilike'),
+        'timezone' => 'Asia/Dhaka',
     ],
 ];
