@@ -125,6 +125,24 @@ final class CustomerService
         return $customer->refresh();
     }
 
+    /**
+     * A back-office correction of contact and address columns (spec 13, 05-admin-operations 5.7). The caller passes
+     * only whitelisted columns: account_type and phone_number are never among them.
+     *
+     * @param  array<string, mixed>  $columns
+     */
+    public function adminCorrect(string $id, array $columns): ?Customer
+    {
+        $customer = $this->findById($id);
+        if ($customer === null) {
+            return null;
+        }
+
+        $customer->fill(array_intersect_key($columns, array_flip($customer->getFillable())))->save();
+
+        return $customer->refresh();
+    }
+
     /** Newest first. Page and size come from a ListRequest (1-100, default 20). */
     public function list(int $perPage = 20, int $page = 1): LengthAwarePaginator
     {

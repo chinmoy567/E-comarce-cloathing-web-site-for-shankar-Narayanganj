@@ -6,8 +6,10 @@ use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\CategoryImageController;
 use App\Http\Controllers\Admin\CouponController;
+use App\Http\Controllers\Admin\CustomerController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\ManagerController;
+use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\PermissionCatalogueController;
 use App\Http\Controllers\Admin\PrivateFileUrlController;
 use App\Http\Controllers\Admin\ProductController;
@@ -118,6 +120,31 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         Route::post('settings/shipping/zones/{zone}/make-default', [ShippingController::class, 'makeDefault'])->middleware('can:system.configure')->whereUuid('zone')->name('shipping.default');
         Route::post('settings/shipping/zones/{zone}/rates', [ShippingController::class, 'storeRate'])->middleware('can:system.configure')->whereUuid('zone')->name('shipping.rates.store');
         Route::post('settings/shipping/unmatched', [ShippingController::class, 'assignDistrict'])->middleware('can:system.configure')->name('shipping.unmatched.assign');
+
+        // Orders and customers (spec 13, 05-admin-operations 5.2 to 5.7). Every action has its own permission row in
+        // 06-rbac 5.18 and goes through the order state machine (spec 12); no route here writes a status itself.
+        Route::get('dashboard/summary', [DashboardController::class, 'summary'])->middleware('can:dashboard.view')->name('dashboard.summary');
+
+        Route::prefix('orders')->name('orders.')->where(['orderNumber' => '[A-Za-z0-9-]+'])->group(function () {
+            Route::get('/', [OrderController::class, 'index'])->middleware('can:order.view')->defaults('lists', true)->name('index');
+            Route::get('{orderNumber}', [OrderController::class, 'show'])->middleware('can:order.view')->name('show');
+            Route::get('{orderNumber}/history', [OrderController::class, 'history'])->middleware('can:order.view')->name('history');
+            Route::get('{orderNumber}/payment', [OrderController::class, 'payment'])->middleware('can:payment.view')->name('payment');
+            Route::get('{orderNumber}/payment/proof', [OrderController::class, 'proof'])->middleware('can:payment.view')->name('payment.proof');
+            Route::post('{orderNumber}/payment/verify', [OrderController::class, 'verifyPayment'])->middleware('can:payment.verify')->name('payment.verify');
+            Route::post('{orderNumber}/payment/reject', [OrderController::class, 'rejectPayment'])->middleware('can:payment.reject')->name('payment.reject');
+            Route::post('{orderNumber}/payment/collection', [OrderController::class, 'collection'])->middleware('can:order.update')->name('payment.collection');
+            Route::post('{orderNumber}/confirm', [OrderController::class, 'confirm'])->middleware('can:order.confirm')->name('confirm');
+            Route::post('{orderNumber}/cod-confirm', [OrderController::class, 'codConfirm'])->middleware('can:order.cod.confirm')->name('cod-confirm');
+            Route::post('{orderNumber}/processing', [OrderController::class, 'processing'])->middleware('can:order.update')->name('processing');
+            Route::post('{orderNumber}/cancel', [OrderController::class, 'cancel'])->middleware('can:order.cancel')->name('cancel');
+            Route::patch('{orderNumber}', [OrderController::class, 'update'])->middleware('can:order.update')->name('update');
+        });
+
+        Route::get('customers', [CustomerController::class, 'index'])->middleware('can:customer.view')->defaults('lists', true)->name('customers.index');
+        Route::get('customers/{customer}', [CustomerController::class, 'show'])->middleware('can:customer.view')->whereUuid('customer')->name('customers.show');
+        Route::get('customers/{customer}/orders', [CustomerController::class, 'orders'])->middleware('can:customer.view')->defaults('lists', true)->whereUuid('customer')->name('customers.orders');
+        Route::patch('customers/{customer}', [CustomerController::class, 'update'])->middleware('can:customer.update')->whereUuid('customer')->name('customers.update');
 
         // Private files: the permission depends on the file's owner, so it is checked inside the controller.
         Route::get('storage/private/{objectId}/url', PrivateFileUrlController::class)->whereUuid('objectId')->name('storage.private.url');

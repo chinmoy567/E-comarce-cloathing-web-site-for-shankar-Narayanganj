@@ -29,6 +29,12 @@
                 <nav aria-label="Back office" class="flex flex-wrap items-center gap-x-lg gap-y-xs text-sm">
                     @unless(auth('admin')->user()->must_change_password)
                         <a href="{{ route('admin.dashboard') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Dashboard</a>
+                        @can('order.view')
+                            <a href="{{ route('admin.orders.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Orders</a>
+                        @endcan
+                        @can('customer.view')
+                            <a href="{{ route('admin.customers.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Customers</a>
+                        @endcan
                         @can('product.update')
                             <a href="{{ route('admin.catalogue.products.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Products</a>
                         @endcan

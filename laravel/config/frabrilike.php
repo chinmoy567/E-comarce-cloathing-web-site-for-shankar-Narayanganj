@@ -109,6 +109,14 @@ return [
         'confirmation_minutes' => (int) env('CHECKOUT_CONFIRMATION_MINUTES', 60),
     ],
 
+    /*
+    | Spec 13: back-office orders. Unconfirmed orders older than this many hours appear in the "Stale unconfirmed"
+    | view (03-payment-order 3.4). It only filters the list: nothing is ever cancelled automatically.
+    */
+    'orders' => [
+        'stale_hours' => (int) env('STALE_ORDER_HOURS', 24),
+    ],
+
     'pagination' => [
         'default_page_size' => 20,
         'max_page_size' => 100,
