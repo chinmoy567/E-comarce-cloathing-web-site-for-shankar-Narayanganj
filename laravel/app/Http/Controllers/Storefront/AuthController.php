@@ -17,6 +17,7 @@ use App\Services\Audit\AuditLogger;
 use App\Services\Auth\CustomerAccountService;
 use App\Services\Auth\CustomerSessions;
 use App\Services\Auth\LoginThrottle;
+use App\Services\Cart\CartService;
 use App\Support\Phone;
 use App\Support\RateLimits;
 use Illuminate\Http\JsonResponse;
@@ -40,6 +41,7 @@ final class AuthController extends Controller
         private readonly CustomerSessions $sessions,
         private readonly LoginThrottle $loginThrottle,
         private readonly AuditLogger $audit,
+        private readonly CartService $carts,
     ) {}
 
     public function showRegister(): View
@@ -187,6 +189,14 @@ final class AuthController extends Controller
             Auth::guard('customer')->login($user);
         }
         $request->session()->regenerate();
+
+        // The visitor's guest cart joins their account cart (spec 09). A cart problem must never block a sign-in:
+        // on failure the guest cart stays intact and is merged at the next sign-in.
+        try {
+            $this->carts->mergeAnonymousCart($request, $user);
+        } catch (\Throwable $e) {
+            report($e);
+        }
 
         if ($request->expectsJson()) {
             return response()->json(['data' => ['id' => $user->id]], $freshAccount ? 201 : 200);

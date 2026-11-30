@@ -12,3 +12,6 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3')
     ->everyMinute()
     ->withoutOverlapping();
+
+// Spec 09: idle anonymous carts become ABANDONED after 30 days and are deleted after 90 (never inside a request).
+Schedule::command('carts:prune')->dailyAt('03:15')->withoutOverlapping();

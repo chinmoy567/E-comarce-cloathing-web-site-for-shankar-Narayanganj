@@ -31,6 +31,14 @@ return [
         'reset_password' => env('ADMIN_RESET_PASSWORD'),
     ],
 
+    // Spec 09: server-side cart. The quantity bound (1-99) is also a database CHECK, so it is not configurable.
+    'cart' => [
+        'cookie_days' => (int) env('CART_COOKIE_DAYS', 30),
+        'abandon_after_days' => (int) env('CART_ABANDON_AFTER_DAYS', 30),
+        'delete_after_days' => (int) env('CART_DELETE_AFTER_DAYS', 90),
+        'wishlist_page_limit' => (int) env('WISHLIST_LIMIT', 100),
+    ],
+
     'password' => [
         'min_length' => (int) env('PASSWORD_MIN_LENGTH', 12),
     ],

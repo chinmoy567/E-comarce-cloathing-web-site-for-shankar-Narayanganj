@@ -1,13 +1,16 @@
 <?php
 
+use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\PrivateFileController;
 use App\Http\Controllers\Storefront\AccountController;
 use App\Http\Controllers\Storefront\AuthController;
+use App\Http\Controllers\Storefront\CartPageController;
 use App\Http\Controllers\Storefront\CatalogueController;
 use App\Http\Controllers\Storefront\HomeController;
 use App\Http\Controllers\Storefront\ProductController;
 use App\Http\Controllers\Storefront\RobotsController;
 use App\Http\Controllers\Storefront\SitemapController;
+use App\Http\Controllers\Storefront\WishlistController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -26,6 +29,27 @@ Route::middleware('cache.header:browser')->name('storefront.')->group(function (
 });
 Route::get('sitemap.xml', SitemapController::class)->middleware('cache.header:shared')->name('sitemap');
 Route::get('robots.txt', RobotsController::class)->middleware('cache.header:shared')->name('robots');
+
+/*
+| Cart (spec 09). Unauthenticated by design: guests shop too (02-customer 2.9.1). They live in the web group
+| (session, CSRF on every write). No route takes a cart id; the cart comes from the session or the cart_token
+| cookie. /api/cart is JSON for Alpine.js; /cart/... are the same actions as plain form posts that redirect
+| back. The global public-ceiling limiter already covers them (spec 04).
+*/
+Route::get('cart', [CartPageController::class, 'show'])->name('cart');
+Route::prefix('api/cart')->name('api.cart.')->group(function () {
+    Route::get('/', [CartController::class, 'show'])->name('show');
+    Route::post('items', [CartController::class, 'add'])->name('items.add');
+    Route::patch('items/{variantId}', [CartController::class, 'update'])->whereUuid('variantId')->name('items.update');
+    Route::delete('items/{variantId}', [CartController::class, 'remove'])->whereUuid('variantId')->name('items.remove');
+    Route::delete('/', [CartController::class, 'clear'])->name('clear');
+});
+Route::prefix('cart')->name('cart.')->group(function () {
+    Route::post('items', [CartController::class, 'add'])->name('items.add');
+    Route::patch('items/{variantId}', [CartController::class, 'update'])->whereUuid('variantId')->name('items.update');
+    Route::delete('items/{variantId}', [CartController::class, 'remove'])->whereUuid('variantId')->name('items.remove');
+    Route::delete('/', [CartController::class, 'clear'])->name('clear');
+});
 
 // Private files (payment screenshots, spec 06): only through a signed, expiring link.
 Route::get('files/private/{objectId}', PrivateFileController::class)->whereUuid('objectId')->middleware('signed')->name('files.private');
@@ -72,4 +96,9 @@ Route::prefix('account')->name('account.')->middleware(['auth:customer', 'thrott
     Route::get('email', [AccountController::class, 'showEmail'])->name('email');
     Route::post('email-change/request', [AccountController::class, 'requestEmailChange'])->middleware('throttle:otp-request')->name('email.request');
     Route::get('orders', [AccountController::class, 'orders'])->name('orders');
+
+    // Wishlist (spec 09): registered customers only. A signed-out tap is sent to sign in and returned.
+    Route::get('wishlist', [WishlistController::class, 'index'])->name('wishlist');
+    Route::post('wishlist', [WishlistController::class, 'store'])->name('wishlist.store');
+    Route::delete('wishlist/{slug}', [WishlistController::class, 'destroy'])->where('slug', '[a-z0-9-]+')->name('wishlist.destroy');
 });

@@ -132,6 +132,25 @@ final class PublicProductService
             ->map(fn (Product $p) => $this->summary($p));
     }
 
+    /**
+     * Customer-safe summaries of the visible products among $productIds, in the order given
+     * (the wishlist). A hidden or deleted product is silently left out.
+     *
+     * @param  list<string>  $productIds
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function summariesFor(array $productIds): Collection
+    {
+        if ($productIds === []) {
+            return collect();
+        }
+
+        $products = $this->baseQuery()->whereIn('products.id', $productIds)->get()->keyBy('id');
+
+        return collect($productIds)->map(fn ($id) => $products->get($id))->filter()
+            ->map(fn (Product $p) => $this->summary($p))->values();
+    }
+
     /** Related products: newest visible products of the same category (spec 07 assumption 5). */
     public function related(Product $product, int $limit = 4): Collection
     {
