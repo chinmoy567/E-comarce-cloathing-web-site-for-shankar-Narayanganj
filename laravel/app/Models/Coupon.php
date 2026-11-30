@@ -6,6 +6,7 @@ use App\Enums\CouponStatus;
 use App\Enums\CustomerEligibility;
 use App\Enums\DiscountType;
 use App\Enums\ProductEligibility;
+use Carbon\CarbonImmutable;
 use Database\Factories\CouponFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -46,6 +47,33 @@ class Coupon extends Model
             'created_at' => 'immutable_datetime',
             'updated_at' => 'immutable_datetime',
         ];
+    }
+
+    /**
+     * What the admin sees (§8.6, §8.29). EXPIRED and SCHEDULED are computed from the server clock here and are
+     * never stored in `status`.
+     */
+    public function displayStatus(?CarbonImmutable $now = null): string
+    {
+        $now ??= CarbonImmutable::now();
+
+        return match (true) {
+            $this->is_archived => 'ARCHIVED',
+            $this->status !== CouponStatus::ACTIVE => $this->status->value,
+            $now->lt($this->starts_at) => 'SCHEDULED',
+            $now->gt($this->expires_at) => 'EXPIRED',
+            default => 'ACTIVE',
+        };
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function updater(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'updated_by');
     }
 
     public function eligibleCustomer(): BelongsTo
