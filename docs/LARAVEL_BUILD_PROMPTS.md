@@ -893,7 +893,7 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 11: Cart and wishlist (spec 09)
 - [x] Step 12: Coupons (spec 10)
 - [x] Step 13: Shipping fee (spec 21)
-- [ ] Step 14: Checkout and order creation (spec 11)
+- [x] Step 14: Checkout and order creation (spec 11)
 - [ ] Step 15: Order state machine (spec 12)
 - [ ] Step 16: Admin order panel (spec 13)
 - [ ] Step 17: Courier: Pathao, Steadfast (spec 14)
