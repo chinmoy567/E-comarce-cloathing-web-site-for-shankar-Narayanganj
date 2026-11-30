@@ -19,7 +19,7 @@ class LimitRequestBody
         $limitKb = $this->limitFor($request);
 
         if ($this->bodySize($request) > $limitKb * 1024) {
-            throw new PayloadTooLarge();
+            throw new PayloadTooLarge;
         }
 
         return $next($request);

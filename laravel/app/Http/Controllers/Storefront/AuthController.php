@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Storefront;
 use App\Enums\ActorType;
 use App\Exceptions\AppException;
 use App\Exceptions\Unauthorized;
+use App\Exceptions\ValidationFailed;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Customer\ClaimGuestRequest;
 use App\Http\Requests\Customer\ForgotPasswordRequest;
@@ -124,7 +125,7 @@ final class AuthController extends Controller
 
         if ($grant === null) {
             if ($request->expectsJson()) {
-                throw \App\Exceptions\ValidationFailed::withCode('INVALID_OR_EXPIRED_CODE', 'That code is invalid or has expired.');
+                throw ValidationFailed::withCode('INVALID_OR_EXPIRED_CODE', 'That code is invalid or has expired.');
             }
 
             return back()->withInput($request->only('email'))->withErrors(['code' => 'That code is invalid or has expired. Request a new one if needed.']);
@@ -151,7 +152,7 @@ final class AuthController extends Controller
 
         if (! $this->accounts->resetPassword($grant, $request->validated('new_password'))) {
             if ($request->expectsJson()) {
-                throw \App\Exceptions\ValidationFailed::withCode('INVALID_RESET_GRANT', 'This reset session is no longer valid. Request a new code.');
+                throw ValidationFailed::withCode('INVALID_RESET_GRANT', 'This reset session is no longer valid. Request a new code.');
             }
 
             return redirect()->route('auth.forgot')->withErrors(['email' => 'This reset session is no longer valid. Request a new code.']);

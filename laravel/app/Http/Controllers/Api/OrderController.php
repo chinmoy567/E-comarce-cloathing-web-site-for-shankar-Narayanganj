@@ -14,7 +14,6 @@ use App\Services\Orders\OrderPresenter;
 use App\Services\Orders\PaymentSubmissionService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 /**
  * Checkout JSON endpoints (spec 11), called by the checkout page. All of them are public by design: a guest has

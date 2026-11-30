@@ -169,7 +169,7 @@ final class OrderStateMachine
             $updated = DB::table('shipments')->where('id', $shipment->id)->where('shipment_status', $from->value)
                 ->update($columns + ['updated_at' => $this->now()]);
             if ($updated !== 1) {
-                throw new InvalidTransition("Shipment status changed while this update was being applied.");
+                throw new InvalidTransition('Shipment status changed while this update was being applied.');
             }
 
             $this->record($order, StatusField::SHIPMENT_STATUS, $from->value, $to->value, $ctx);

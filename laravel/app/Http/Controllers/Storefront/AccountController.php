@@ -178,4 +178,5 @@ final class AccountController extends Controller
         $field = $e->clientCode() === 'VALIDATION_ERROR' ? 'current_password' : 'phone_number';
 
         return back()->withInput($request->only('phone_number'))->withErrors([$field => $e->getMessage()]);
-    }}
+    }
+}
