@@ -183,3 +183,29 @@ it('has a payment-submission limiter keyed on the order, so a phone cannot be gu
 
     expect($codes)->toContain(429)->and(array_unique(array_slice($codes, 0, 3)))->toBe([404]);
 });
+
+it('puts a rejected payment back under review on resubmission, repeatedly, with the order status constant (acceptance 25, test 18)', function () {
+    $number = placedOrder($this);
+    $machine = app(App\Services\Orders\OrderStateMachine::class);
+    $admin = App\Models\User::factory()->admin()->create();
+    $order = Order::query()->firstOrFail();
+    $transactionIds = ['AAA111AAA1', 'BBB222BBB2', 'CCC333CCC3'];
+
+    foreach ($transactionIds as $i => $transactionId) {
+        submitPayment($this, $number, ['phone_number' => PAY_PHONE, 'transaction_id' => $transactionId])->assertOk();
+        expect($order->fresh()->payment_status)->toBe(PaymentStatus::PENDING_VERIFICATION);
+
+        if ($i < 2) {
+            $machine->transitionPaymentStatus($order->id, PaymentStatus::REJECTED, App\Services\Orders\TransitionContext::user($admin, 'Transaction not found'));
+            expect($order->fresh()->payment_status)->toBe(PaymentStatus::REJECTED);
+        }
+    }
+
+    $fresh = $order->fresh();
+    expect($fresh->order_status)->toBe(OrderStatus::PENDING_CONFIRMATION)
+        ->and($fresh->bkash_transaction_id)->toBe('CCC333CCC3')
+        ->and(DB::table('order_status_history')->where('order_id', $order->id)->where('status_field', 'order_status')->count())->toBe(1) // only "Order placed"
+        // Every earlier submission stays recoverable from the audit trail.
+        ->and(AuditLog::query()->where('entity_id', $order->id)->where('action', 'payment_submitted')->get()
+            ->map(fn ($log) => $log->previous_value['transactionId'] ?? null)->filter()->values()->all())->toBe(['AAA111AAA1', 'BBB222BBB2']);
+});

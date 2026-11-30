@@ -80,7 +80,7 @@ final class CheckoutController extends Controller
         return response()->view('storefront.checkout.confirmation', [
             'order' => $order,
             'bkash' => $order->payment_method === PaymentMethod::BKASH ? OrderPresenter::bkash($order->total_amount) : null,
-            'canSubmitPayment' => $order->payment_method === PaymentMethod::BKASH && $order->payment_status === PaymentStatus::PENDING_VERIFICATION,
+            'canSubmitPayment' => $order->payment_method === PaymentMethod::BKASH && in_array($order->payment_status, [PaymentStatus::PENDING_VERIFICATION, PaymentStatus::REJECTED], true),
             'hasTransactionId' => $order->bkash_transaction_id !== null,
             'hasProof' => $order->payment_proof_object_id !== null,
             'codMessage' => OrderPresenter::COD_MESSAGE,

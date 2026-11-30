@@ -26,14 +26,15 @@ use Throwable;
  *
  * The Transaction ID is unique across all orders (a database unique key on the trimmed, upper-cased value). The
  * screenshot goes to the private disk, re-encoded, and is written before the row with a compensating delete.
- * No status is written here: an order awaiting verification stays awaiting verification (a rejected payment's
- * resubmission moves the payment status, which belongs to the state machine, spec 12).
+ * No status is written here directly: an order awaiting verification stays awaiting verification, and a rejected
+ * payment's resubmission moves the payment status back through the state machine (spec 12).
  */
 final class PaymentSubmissionService
 {
     public function __construct(
         private readonly StorageService $storage,
         private readonly AuditLogger $audit,
+        private readonly OrderStateMachine $machine,
     ) {}
 
     /**
@@ -58,6 +59,9 @@ final class PaymentSubmissionService
                 $this->assertSubmittable($locked);
 
                 $before = ['hasTransactionId' => $locked->bkash_transaction_id !== null, 'hasProof' => $locked->payment_proof_object_id !== null];
+                // The earlier submission stays recoverable from the audit trail (5.21.2) once it is overwritten.
+                $previousTransactionId = $locked->bkash_transaction_id;
+                $wasRejected = $locked->payment_status === PaymentStatus::REJECTED;
 
                 if ($transactionId !== null) {
                     $locked->bkash_transaction_id = strtoupper(trim($transactionId));
@@ -72,12 +76,18 @@ final class PaymentSubmissionService
                     'entity_type' => 'order',
                     'entity_id' => $locked->id,
                     'action' => 'payment_submitted',
-                    'previous_value' => $before,
+                    'previous_value' => $before + ($previousTransactionId !== null ? ['transactionId' => $previousTransactionId] : []),
                     'new_value' => ['hasTransactionId' => $locked->bkash_transaction_id !== null, 'hasProof' => $locked->payment_proof_object_id !== null],
                     'actor_type' => ActorType::SYSTEM,
                 ]);
 
-                return $locked;
+                // 5.21.2: a resubmission after a rejection puts the payment back under review; the order status
+                // does not change. The state machine is the only writer of that status.
+                if ($wasRejected) {
+                    $this->machine->transitionPaymentStatus($locked->id, PaymentStatus::PENDING_VERIFICATION, TransitionContext::customer('Customer resubmitted payment details'));
+                }
+
+                return $locked->refresh();
             });
         } catch (Throwable $e) {
             if ($stored !== null) {
@@ -106,7 +116,8 @@ final class PaymentSubmissionService
         if ($order->payment_method !== PaymentMethod::BKASH) {
             throw Conflict::withCode('NOT_A_BKASH_ORDER', 'Payment details can only be added to a bKash order.');
         }
-        if ($order->payment_status !== PaymentStatus::PENDING_VERIFICATION || $order->order_status === OrderStatus::CANCELLED) {
+        $open = [PaymentStatus::PENDING_VERIFICATION, PaymentStatus::REJECTED];
+        if (! in_array($order->payment_status, $open, true) || $order->order_status === OrderStatus::CANCELLED) {
             throw Conflict::withCode('PAYMENT_NOT_SUBMITTABLE', 'Payment details can no longer be changed for this order.');
         }
     }

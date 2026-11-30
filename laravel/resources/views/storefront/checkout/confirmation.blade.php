@@ -25,7 +25,9 @@
                 @endif
                 @if ($canSubmitPayment)
                     <p class="mt-sm text-sm text-text-primary">Send <strong>{{ format_bdt($bkash['amountToSend']) }}</strong> to <span class="font-mono font-bold">{{ $bkash['merchantNumber'] }}</span> with bKash Send Money, then submit the Transaction ID.</p>
-                    @if ($hasTransactionId || $hasProof)
+                    @if ($order->payment_status === \App\Enums\PaymentStatus::REJECTED)
+                        <p role="alert" class="mt-sm text-sm text-error">We could not verify your last payment details. Please check them and submit the correct bKash Transaction ID below.</p>
+                    @elseif ($hasTransactionId || $hasProof)
                         <p class="mt-sm text-sm text-text-secondary">We have received your payment details and will verify them. You can send them again below to correct them.</p>
                     @endif
                     <p x-show="done" x-cloak role="status" class="mt-md rounded border border-success bg-white px-lg py-md text-sm text-text-primary">Thank you. We have your payment details and will verify them.</p>
