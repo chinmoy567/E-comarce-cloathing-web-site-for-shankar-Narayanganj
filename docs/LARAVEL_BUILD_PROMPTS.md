@@ -891,7 +891,7 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 9: Catalogue admin (spec 05)
 - [x] Step 10: Storefront, SEO, WhatsApp (specs 07, 19)
 - [x] Step 11: Cart and wishlist (spec 09)
-- [ ] Step 12: Coupons (spec 10)
+- [x] Step 12: Coupons (spec 10)
 - [ ] Step 13: Shipping fee (spec 21)
 - [ ] Step 14: Checkout and order creation (spec 11)
 - [ ] Step 15: Order state machine (spec 12)
