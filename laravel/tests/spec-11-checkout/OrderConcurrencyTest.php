@@ -66,7 +66,10 @@ afterEach(function () {
     $this->coupon?->delete();
     $this->customers->each(fn ($c) => $c->delete());
     DB::table('product_variants')->where('id', $this->variant->id)->delete();
+    $categoryId = $this->product->category_id;
     $this->product->delete();
+    // The product factory makes its own category outside any rolled-back transaction; it must not leak into later tests.
+    DB::table('categories')->where('id', $categoryId)->delete();
     DB::table('cache')->where('key', 'like', '%order-create%')->delete();
 });
 

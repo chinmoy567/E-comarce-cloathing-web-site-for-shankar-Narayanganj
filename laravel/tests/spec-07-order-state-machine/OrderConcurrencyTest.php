@@ -39,6 +39,11 @@ beforeEach(function () {
 
 afterEach(function () {
     $ids = $this->created->pluck('order')->map->id;
+    $variantIds = $this->created->pluck('variant')->map->id;
+    $categoryIds = App\Models\Product::query()->whereIn('id', $this->created->pluck('variant')->map->product_id)->pluck('category_id')->filter();
+    // Confirming an order writes these rows outside any rolled-back transaction; they must not leak into later tests.
+    DB::table('meta_event_log')->whereIn('order_id', $ids)->delete();
+    DB::table('audit_logs')->where(fn ($q) => $q->whereIn('entity_id', $ids)->orWhereIn('entity_id', $variantIds))->delete();
     DB::table('order_status_history')->whereIn('order_id', $ids)->delete();
     DB::table('shipments')->whereIn('order_id', $ids)->delete();
     DB::table('order_items')->whereIn('order_id', $ids)->delete();
@@ -49,6 +54,7 @@ afterEach(function () {
         App\Models\Product::query()->whereKey($productId)->delete();
         $row['order']->customer?->delete();
     });
+    App\Models\Category::query()->whereIn('id', $categoryIds)->delete();
     DB::table('user_permissions')->where('user_id', $this->admin()->id)->delete();
     $this->admin()->delete();
 });
