@@ -70,7 +70,8 @@ final class ErrorResponder
         if ($e instanceof AppException) {
             $status = $e->status();
             $view = view()->exists("errors.{$status}") ? "errors.{$status}" : 'errors.generic';
-            $message = $status >= 500 ? self::GENERIC_MESSAGE : $e->getMessage();
+            // A ServiceUnavailable message is written for the client ("Delivery charge is not configured."), so it is shown as-is.
+            $message = $status >= 500 && ! $e instanceof ServiceUnavailable ? self::GENERIC_MESSAGE : $e->getMessage();
 
             return response()->view($view, ['status' => $status, 'message' => $message], $status, $e->headers());
         }
@@ -85,7 +86,8 @@ final class ErrorResponder
     {
         if ($e instanceof AppException) {
             $status = $e->status();
-            $message = $status >= 500 ? self::GENERIC_MESSAGE : $e->getMessage();
+            // A ServiceUnavailable message is written for the client ("Delivery charge is not configured."), so it is shown as-is.
+            $message = $status >= 500 && ! $e instanceof ServiceUnavailable ? self::GENERIC_MESSAGE : $e->getMessage();
 
             return [$status, $e->clientCode(), $message, $e->details(), $e->headers()];
         }

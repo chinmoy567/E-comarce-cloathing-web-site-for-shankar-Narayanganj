@@ -68,9 +68,9 @@ final class RateLimits
             self::ipLimit('payment-submission', $r),
         ]);
 
-        // "customer id + actor": one order's customer (the order number stands in) and one staff member.
+        // The route budget is per staff member. The per-customer budget (max) is spent inside CustomerRiskService, after the
+        // checks that cannot reach the provider, so a refused or misconfigured request never costs the customer's budget.
         RateLimiter::for('risk-check', fn (Request $r) => [
-            self::limit('risk-check', (int) self::cfg('risk-check', 'max'), 'order:'.Str::upper((string) $r->route('orderNumber'))),
             self::limit('risk-check', (int) self::cfg('risk-check', 'ip_max'), self::authenticatedKey($r) ?? 'ip:'.$r->ip()),
         ]);
     }

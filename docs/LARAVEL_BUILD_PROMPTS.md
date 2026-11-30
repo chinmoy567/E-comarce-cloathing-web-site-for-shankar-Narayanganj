@@ -898,7 +898,7 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 16: Admin order panel (spec 13)
 - [x] Step 17: Courier: Pathao, Steadfast (spec 14)
 - [x] Step 18: Tracking and guest lookup (spec 15)
-- [ ] Step 19: Risk check (spec 16)
+- [x] Step 19: Risk check (spec 16)
 - [ ] Step 20: Homepage CMS (spec 17)
 - [ ] Step 21: Meta Pixel and CAPI (spec 18)
 - [ ] Step 22: Reports (spec 20)

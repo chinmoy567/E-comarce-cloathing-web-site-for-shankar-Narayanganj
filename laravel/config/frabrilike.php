@@ -123,6 +123,11 @@ return [
     | product has none (04-courier 4.2). call_timeout is the limit for ONE provider call; it stays well below
     | max_execution_time (30 s) because Pathao needs a token call before the order call.
     */
+    // Spec 16: the risk-check call is bounded well below PHP's max_execution_time.
+    'risk_check' => [
+        'timeout_seconds' => (int) env('RISK_CHECK_TIMEOUT_SECONDS', 8),
+    ],
+
     'courier' => [
         'default_parcel_weight_grams' => (int) env('DEFAULT_PARCEL_WEIGHT_GRAMS', 500),
         'creating_timeout_minutes' => (int) env('SHIPMENT_CREATING_TIMEOUT_MINUTES', 10),

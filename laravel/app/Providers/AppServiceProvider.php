@@ -16,6 +16,8 @@ use App\Services\Courier\Adapters\PathaoAdapter;
 use App\Services\Courier\Adapters\SteadfastAdapter;
 use App\Services\Courier\CourierRegistry;
 use App\Services\Courier\ShipmentCourierCancellation;
+use App\Services\Fraud\Providers\BdCourierProvider;
+use App\Services\Fraud\Providers\RiskCheckProvider;
 use App\Services\Auth\PermissionService;
 use App\Support\RateLimits;
 use App\Support\RequiredConfig;
@@ -41,6 +43,9 @@ class AppServiceProvider extends ServiceProvider
 
         // 07-order-state-machine 5.21.7: cancelling an order whose parcel exists calls the courier first.
         $this->app->bind(CourierCancellationPort::class, ShipmentCourierCancellation::class);
+
+        // Spec 16: one configured risk provider behind an interface (a second one is a class and this line).
+        $this->app->bind(RiskCheckProvider::class, BdCourierProvider::class);
     }
 
     public function boot(): void

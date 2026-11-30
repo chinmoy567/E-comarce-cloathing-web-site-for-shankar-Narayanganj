@@ -33,6 +33,12 @@ return [
         'store_id' => env('PATHAO_STORE_ID'),
     ],
 
+    // Spec 16: courier-history risk check (09-fraud-risk-check §7.4). Server-side only; a blank key means "not configured".
+    'bd_courier' => [
+        'base_url' => env('BD_COURIER_BASE_URL', 'https://api.bdcourier.com'),
+        'api_key' => env('BD_COURIER_API_KEY'),
+    ],
+
     'steadfast' => [
         'base_url' => env('STEADFAST_BASE_URL', 'https://portal.packzy.com/api/v1'),
         'api_key' => env('STEADFAST_API_KEY'),

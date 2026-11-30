@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\PermissionCatalogueController;
 use App\Http\Controllers\Admin\PrivateFileUrlController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ProductImageController;
+use App\Http\Controllers\Admin\RiskCheckController;
 use App\Http\Controllers\Admin\ShipmentController;
 use App\Http\Controllers\Admin\ShippingController;
 use App\Http\Controllers\Admin\VariantController;
@@ -141,6 +142,10 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
             Route::post('{orderNumber}/processing', [OrderController::class, 'processing'])->middleware('can:order.update')->name('processing');
             Route::post('{orderNumber}/cancel', [OrderController::class, 'cancel'])->middleware('can:order.cancel')->name('cancel');
             Route::patch('{orderNumber}', [OrderController::class, 'update'])->middleware('can:order.update')->name('update');
+
+            // Customer risk check (spec 16, 09-fraud-risk-check §7). GET is the cache and never calls the provider.
+            Route::get('{orderNumber}/risk-check', [RiskCheckController::class, 'show'])->middleware('can:customer.risk.check')->name('risk-check.show');
+            Route::post('{orderNumber}/risk-check', [RiskCheckController::class, 'store'])->middleware(['can:customer.risk.check', 'throttle:risk-check'])->name('risk-check.store');
 
             // Courier shipment (spec 14, 04-courier 4.1 to 4.5 and 4.11). Create and change-courier need the shipment
             // permission AND courier.select, because choosing the courier is part of the request. Every action goes

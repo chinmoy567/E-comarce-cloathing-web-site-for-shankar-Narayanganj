@@ -144,11 +144,9 @@
         </section>
     @endif
 
-    {{-- Slot filled by a later step: the customer risk check (spec 16). The courier shipment (spec 14) is below. --}}
-    <section class="mt-lg rounded border border-border bg-white p-lg" aria-labelledby="risk-heading" data-slot="customer-risk">
-        <h2 id="risk-heading" class="font-semibold text-text-primary">Customer risk</h2>
-        <p class="mt-xs text-sm text-text-secondary">Not checked yet.</p>
-    </section>
+    @can('customer.risk.check')
+        @include('admin.orders._customer-risk')
+    @endcan
 
     @can('shipment.view')
         @include('admin.orders._shipment', ['shipment' => $shipmentView, 'couriers' => $couriers, 'callHistory' => $callHistory])
