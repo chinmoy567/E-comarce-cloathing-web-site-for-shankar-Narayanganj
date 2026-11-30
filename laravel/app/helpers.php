@@ -40,3 +40,18 @@ if (! function_exists('status_label')) {
         return \App\Support\StatusLabels::for($status);
     }
 }
+
+if (! function_exists('cms_link')) {
+    /**
+     * A CMS call-to-action link that is safe to put in an href, or null (defence in depth: the server already
+     * rejects javascript:, data: and http: when the section is saved). Spec 17.
+     */
+    function cms_link(?string $url): ?string
+    {
+        if (! is_string($url) || $url === '' || preg_match('/[\x00-\x20\\\\]/', $url) === 1) {
+            return null;
+        }
+
+        return (str_starts_with($url, '/') && ! str_starts_with($url, '//')) || str_starts_with($url, 'https://') ? $url : null;
+    }
+}

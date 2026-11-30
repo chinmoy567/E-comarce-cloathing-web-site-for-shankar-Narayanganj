@@ -386,6 +386,7 @@ describe('shared product card (test 15) and navigation (acceptance 20)', functio
         $c = Category::factory()->create(['name' => 'Panjabi']);
         $this->makeProduct(['name' => 'Home Star', 'is_featured' => true], 2, $c);
 
+        $this->seed(\Database\Seeders\HomepageSeeder::class); // the homepage is CMS data now (spec 17)
         $this->get('/')->assertOk()->assertSee('Shop by category')->assertSee('Panjabi')->assertSee('Home Star');
     });
 });

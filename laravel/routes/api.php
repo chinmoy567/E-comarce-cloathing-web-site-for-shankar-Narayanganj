@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\CatalogueController;
 use App\Http\Controllers\Api\CourierWebhookController;
+use App\Http\Controllers\Api\HomepageController;
 use App\Http\Controllers\HealthController;
 use Illuminate\Support\Facades\Route;
 
@@ -18,6 +19,9 @@ Route::prefix('catalogue')->middleware('cache.header:shared')->group(function ()
     Route::get('categories', [CatalogueController::class, 'categories'])->name('api.catalogue.categories');
     Route::get('products', [CatalogueController::class, 'products'])->name('api.catalogue.products');
 });
+
+// Public homepage JSON (spec 17): the same visible, resolved sections as the page. No parameters, no cookies.
+Route::get('homepage', HomepageController::class)->middleware('cache.header:shared')->name('api.homepage');
 
 // Courier status webhooks (spec 15). Stateless, outside the CSRF-protected web group; the provider's secret is the
 // gate (verified before the body is parsed) and the global public-ceiling limiter bounds a flood (11-security 11.8).

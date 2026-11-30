@@ -24,7 +24,7 @@ final class PublicProductService
 {
     public const CACHE_TTL = 300;
 
-    public const CACHE_KEYS = ['storefront.category-tree', 'storefront.facets', 'storefront.sitemap'];
+    public const CACHE_KEYS = ['storefront.category-tree', 'storefront.facets', 'storefront.sitemap', 'storefront.homepage'];
 
     public function __construct(private readonly ProductImageService $images) {}
 
@@ -112,6 +112,25 @@ final class PublicProductService
             'images' => fn ($q) => $q->orderByDesc('is_primary')->orderBy('display_order'),
             'images.storageObject',
         ]);
+    }
+
+    /**
+     * The one definition of "visible on the storefront" for other read models (the CMS homepage, spec 17).
+     *
+     * @return Builder<Product>
+     */
+    public function visibleQuery(): Builder
+    {
+        return $this->baseQuery();
+    }
+
+    /**
+     * @param  iterable<Product>  $products
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function summaries(iterable $products): Collection
+    {
+        return collect($products)->map(fn (Product $p) => $this->summary($p))->values();
     }
 
     /** @return list<string> */

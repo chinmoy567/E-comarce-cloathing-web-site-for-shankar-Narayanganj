@@ -20,6 +20,7 @@ class DatabaseSeeder extends Seeder
             GeographySeeder::class,
             CourierSeeder::class,
             ShippingZoneSeeder::class,
+            HomepageSeeder::class,
         ]);
     }
 }
