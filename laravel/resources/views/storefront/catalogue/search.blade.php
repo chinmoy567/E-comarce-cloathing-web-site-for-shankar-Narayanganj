@@ -12,6 +12,9 @@
 @endpush
 
 @section('content')
+    @if ($term !== '')
+        <x-track-event :name="\App\Enums\MetaEvent::SEARCH->value" :payload="['searchString' => \Illuminate\Support\Str::limit($term, 200, '')]" />
+    @endif
     <div class="mx-auto max-w-page px-lg py-lg">
         <h1 class="text-2xl font-bold text-text-primary">
             @if ($term === '') Search @else Results for &ldquo;{{ $term }}&rdquo; @endif

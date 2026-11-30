@@ -70,7 +70,7 @@ describe('guest lookup (acceptance 11 to 14, tests 10 to 12, 14)', function () {
         $order = lookupOrder($this);
         $other = lookupOrder($this, null, ['phone_number' => '01899999999']);
 
-        $strip = fn ($r) => preg_replace('/name="_token" value="[^"]+"/', '', $r->getContent());
+        $strip = fn ($r) => preg_replace(['/name="_token" value="[^"]+"/', '/nonce="[^"]+"/'], '', $r->getContent());
         $pages = [
             'wrong phone' => lookup($this, $order->order_number, '01899999999'),
             'unknown number' => lookup($this, 'ZZ9999', '01712345678'),
@@ -100,7 +100,7 @@ describe('guest lookup (acceptance 11 to 14, tests 10 to 12, 14)', function () {
 
         $view = app(CustomerOrderService::class)->guestLookup($order->order_number, '01712345678');
 
-        expect(array_keys($view))->toBe(['orderNumber', 'placedAt', 'orderStatus', 'paymentStatus', 'shipmentStatus', 'paymentMethod', 'amounts', 'appliedCouponCode', 'items', 'deliveryAddressSummary', 'shipment', 'paymentResubmissionAllowed', 'statusHistory', 'purchaseEventId', 'trackOrder']);
+        expect(array_keys($view))->toBe(['orderNumber', 'placedAt', 'orderStatus', 'paymentStatus', 'shipmentStatus', 'paymentMethod', 'amounts', 'appliedCouponCode', 'items', 'deliveryAddressSummary', 'shipment', 'paymentResubmissionAllowed', 'statusHistory', 'purchaseEventId', 'purchasePixel', 'trackOrder']);
         $page = lookup($this, $order->order_number, '01712345678')->assertOk();
         foreach (['ADMIN-ONLY-NOTE', 'TRXSECRET99', 'IDEMP-SECRET-KEY', 'HIGH', $order->id, $order->customer_id, 'House 1, Road 2', $order->full_name] as $secret) {
             $page->assertDontSee($secret, false);
@@ -228,7 +228,9 @@ describe('order history (acceptance 17 to 20, tests 15, 16)', function () {
         $b = $this->actingAs($user, 'customer')->get('/account/orders/ZZ9999');
         $a->assertNotFound();
         $b->assertNotFound();
-        expect($a->getContent())->toBe($b->getContent())->and($a->getContent())->not->toContain($stranger->order_number);
+        // The per-request CSP nonce (and the CSRF token) differ by design; everything else must be identical.
+        $plain = fn ($r) => preg_replace(['/nonce="[^"]+"/', '/name="csrf-token" content="[^"]+"/'], '', $r->getContent());
+        expect($plain($a))->toBe($plain($b))->and($a->getContent())->not->toContain($stranger->order_number);
     });
 
     it('lists orders placed as a guest once the account owns the customer record, with no data migration (acceptance 19, test 16)', function () {

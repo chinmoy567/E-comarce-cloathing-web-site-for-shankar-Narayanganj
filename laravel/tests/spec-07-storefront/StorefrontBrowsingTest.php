@@ -76,7 +76,7 @@ describe('visibility scope (test 1, 2, 4)', function () {
         $b = $this->get('/product/no-such-product-at-all');
 
         expect($a->status())->toBe(404)->and($b->status())->toBe(404)
-            ->and($a->getContent())->toBe($b->getContent());
+            ->and(preg_replace('/nonce="[^"]+"/', '', $a->getContent()))->toBe(preg_replace('/nonce="[^"]+"/', '', $b->getContent()));
     });
 
     it('never surfaces an Inactive product in a featured query (test 4)', function () {

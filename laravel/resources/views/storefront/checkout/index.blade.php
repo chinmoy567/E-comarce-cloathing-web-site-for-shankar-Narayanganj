@@ -23,6 +23,7 @@
          data-member="{{ $customer ? '1' : '0' }}"
          data-phone="{{ $customer?->phone_number }}"
          data-subtotal="{{ $cart['merchandiseSubtotal'] }}"
+         data-lines="{{ json_encode(collect($cart['lines'])->map(fn ($l) => ['id' => $l['variantId'], 'quantity' => (int) $l['quantity']])->values()->all()) }}"
          data-coupon="{{ $couponCode }}"
          data-division="{{ old('division', $customer?->division) }}"
          data-district="{{ old('district', $customer?->district) }}"

@@ -11,6 +11,8 @@ use App\Models\Courier;
 use App\Models\Order;
 use App\Models\OrderStatusHistory;
 use App\Services\Courier\ShipmentService;
+use App\Services\Meta\PurchaseEvent;
+use App\Support\MetaEventContract;
 use App\Support\Phone;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
@@ -122,6 +124,7 @@ final class CustomerOrderService
                 && in_array($order->payment_status, [PaymentStatus::PENDING_VERIFICATION, PaymentStatus::REJECTED], true),
             'statusHistory' => $this->history_for($order),
             'purchaseEventId' => $this->purchaseEventId($order),
+            'purchasePixel' => $this->purchasePixel($order),
             // §4.14.5: the Track Order action reflects whether a parcel exists, nothing more.
             'trackOrder' => ['available' => $hasParcel, 'trackingId' => $hasParcel ? $shipment->courier_order_id : null],
         ];
@@ -161,7 +164,26 @@ final class CustomerOrderService
         $confirmed = OrderStatusHistory::query()->where('order_id', $order->id)
             ->where('status_field', StatusField::ORDER_STATUS->value)->where('new_status', 'CONFIRMED')->exists();
 
-        return $confirmed ? 'purchase:'.$order->order_number : null;
+        return $confirmed ? MetaEventContract::purchaseEventId($order->order_number) : null;
+    }
+
+    /**
+     * spec 18: what the browser needs to fire the Pixel copy of Purchase with the id the Conversions API copy used. Null
+     * until the order has been CONFIRMED. The value is the stored, discounted total; the browser adds up nothing.
+     *
+     * @return array{eventId: string, params: array<string, mixed>}|null
+     */
+    private function purchasePixel(Order $order): ?array
+    {
+        $eventId = $this->purchaseEventId($order);
+        if ($eventId === null) {
+            return null;
+        }
+
+        return [
+            'eventId' => $eventId,
+            'params' => PurchaseEvent::contentsOf($order->items) + ['value' => (float) $order->total_amount, 'currency' => MetaEventContract::CURRENCY],
+        ];
     }
 
     private function safeUrl(?string $url): ?string

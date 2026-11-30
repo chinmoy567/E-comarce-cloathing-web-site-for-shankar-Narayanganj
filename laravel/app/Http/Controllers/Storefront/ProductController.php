@@ -34,6 +34,8 @@ class ProductController extends Controller
 
         return view('storefront.product', [
             'product' => $detail,
+            // spec 18: a variant id (already public on this page) for ViewContent (the summary shape stays customer-safe and unchanged).
+            'metaContentId' => $detail['variants'][0]['id'] ?? null,
             'canonical' => $canonical,
             'related' => $this->catalogue->related($product),
             'whatsapp' => $this->whatsappLinks($detail, $canonical),

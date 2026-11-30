@@ -1,7 +1,7 @@
 {{--
     Customer storefront shell. Pages: @extends('layouts.storefront'), then
     @section('title'), @section('content'). Per-page SEO tags (<x-seo>, spec 07)
-    go in @push('seo'); the Meta Pixel (spec 18) goes in @push('pixel').
+    go in @push('seo'). The Meta Pixel (spec 18) is loaded by <x-meta-pixel> below; admin pages never include it.
     Never pass database or provider configuration, or any secret, to a view.
 --}}
 <!DOCTYPE html>
@@ -16,7 +16,7 @@
     @stack('seo')
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    @stack('pixel')
+    <x-meta-pixel />
 </head>
 <body class="flex min-h-screen flex-col bg-background pb-14 md:pb-0">
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-lg focus:top-lg focus:rounded focus:bg-white focus:px-lg focus:py-sm">Skip to content</a>

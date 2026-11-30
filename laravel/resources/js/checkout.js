@@ -55,8 +55,26 @@ Alpine.data('checkoutPage', () => ({
         this.district = d.district || '';
         this.method = d.method || '';
         this.key = newKey();
+        try { this.lines = JSON.parse(d.lines || '[]'); } catch { this.lines = []; }
         this.filter();
-        this.refresh();
+        this.refresh().then(() => this.trackCheckout());
+    },
+
+    // ---- Meta (spec 18): ids and quantities only; a value is sent to the Pixel only when the server priced it ----
+    lines: [],
+    paymentTracked: false,
+    payload() {
+        const p = { contentIds: this.lines.map((l) => l.id), contents: this.lines };
+        if (this.pricing) p.value = this.pricing.totalAmount;
+        return p;
+    },
+    trackCheckout() {
+        if (window.FRABRILIKE_META && this.lines.length > 0) window.trackEvent(window.FRABRILIKE_META.events.INITIATE_CHECKOUT, this.payload());
+    },
+    trackPayment() {
+        if (this.paymentTracked || !window.FRABRILIKE_META || this.lines.length === 0) return;
+        this.paymentTracked = true;
+        window.trackEvent(window.FRABRILIKE_META.events.ADD_PAYMENT_INFO, this.payload());
     },
 
     // ---- display (formatting only) ----
@@ -83,8 +101,8 @@ Alpine.data('checkoutPage', () => ({
     // ---- navigation (the server re-validates everything at placement) ----
     next() { if (this.step < 3) this.step += 1; },
     back() { if (this.step > 1) this.step -= 1; },
-    chooseBkash() { this.method = 'BKASH'; },
-    chooseCod() { this.method = 'COD'; },
+    chooseBkash() { this.method = 'BKASH'; this.trackPayment(); },
+    chooseCod() { this.method = 'COD'; this.trackPayment(); },
 
     // ---- guest address ----
     filter() {

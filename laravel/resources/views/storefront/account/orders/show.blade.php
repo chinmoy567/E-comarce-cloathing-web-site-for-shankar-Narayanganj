@@ -7,6 +7,7 @@
 @endpush
 
 @section('content')
+    <x-meta-purchase-pixel :purchase="$order['purchasePixel']" />
     <section class="mx-auto w-full max-w-narrow px-lg py-3xl">
         @include('storefront.account._nav')
         <p class="text-sm"><a href="{{ route('account.orders') }}" class="inline-flex min-h-11 items-center text-primary underline">&larr; My orders</a></p>

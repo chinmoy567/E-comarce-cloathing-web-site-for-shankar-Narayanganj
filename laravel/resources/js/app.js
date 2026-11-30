@@ -6,6 +6,7 @@
  */
 import Alpine from '@alpinejs/csp';
 import { api, ApiError } from './api';
+import './analytics';
 import './checkout';
 import './customer-risk';
 import './cms';
@@ -285,6 +286,8 @@ Alpine.data('variantSelector', () => ({
             this.message = 'Added to your cart.';
             this.added = true;
             window.announceCart(cart.itemCount, cart.version);
+            // spec 18: only after the server accepted the line; ids and quantity only, the server prices it.
+            if (window.FRABRILIKE_META) window.trackEvent(window.FRABRILIKE_META.events.ADD_TO_CART, { contentIds: [variant.id], contents: [{ id: variant.id, quantity: 1 }] });
         } catch (e) {
             this.failed = true;
             this.message = e.message;

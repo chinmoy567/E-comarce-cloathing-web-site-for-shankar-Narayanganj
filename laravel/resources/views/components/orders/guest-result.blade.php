@@ -1,6 +1,7 @@
 {{-- The 2.9.6 guest lookup result. $order is the CustomerOrderService projection: no admin note, risk result, proof,
      full Transaction ID or internal id exists in it. --}}
 @props(['order', 'phone' => null])
+<x-meta-purchase-pixel :purchase="$order['purchasePixel']" />
 <div {{ $attributes->class('rounded border border-border bg-white p-lg') }} role="region" aria-live="polite" aria-labelledby="order-heading">
     <h2 id="order-heading" tabindex="-1" autofocus class="text-lg font-semibold text-text-primary">Order <span class="break-all font-mono" data-order-number>{{ $order['orderNumber'] }}</span></h2>
     <p class="mt-xs text-xs text-text-secondary">Placed {{ $order['placedAt']->timezone('Asia/Dhaka')->format('d M Y, h:i A') }} &middot; {{ $order['paymentMethod']->value === 'BKASH' ? 'bKash' : 'Cash on Delivery' }}</p>

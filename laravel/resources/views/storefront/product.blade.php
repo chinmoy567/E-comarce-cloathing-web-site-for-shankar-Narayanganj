@@ -18,6 +18,10 @@
 @endpush
 
 @section('content')
+    {{-- spec 18: the product page is the only place ViewContent fires (13-homepage-cms 13.16). --}}
+    @if ($metaContentId)
+    <x-track-event :name="\App\Enums\MetaEvent::VIEW_CONTENT->value" :payload="['contentIds' => [$metaContentId], 'contents' => [['id' => $metaContentId, 'quantity' => 1]], 'contentName' => $product['name'], 'value' => $product['price'], 'currency' => \App\Support\MetaEventContract::CURRENCY]" />
+    @endif
     <div class="mx-auto max-w-page px-lg py-lg">
         <x-breadcrumbs :items="$crumbs" />
 

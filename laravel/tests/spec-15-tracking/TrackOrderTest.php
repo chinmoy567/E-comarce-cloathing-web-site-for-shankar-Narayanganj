@@ -99,7 +99,7 @@ describe('the lookup (acceptance 8 to 10, tests 7 to 9, 19)', function () {
         expect($bodies->pluck('reason')->unique()->all())->toBe(['GENERIC'])
             ->and($bodies->pluck('message')->unique()->all())->toBe([TrackOrderService::GENERIC]);
         // And over HTTP the pages are byte-identical apart from the CSRF token.
-        $strip = fn ($r) => preg_replace('/name="_token" value="[^"]+"/', '', $r->getContent());
+        $strip = fn ($r) => preg_replace(['/name="_token" value="[^"]+"/', '/nonce="[^"]+"/'], '', $r->getContent());
         $first = $strip($this->post('/track-order', ['tracking_id' => 'NOPE-12345'])->assertOk());
         $second = $strip($this->post('/track-order', ['tracking_id' => 'CN-NOTYET'])->assertOk());
         expect($first)->toBe($second)->and($first)->toContain(TrackOrderService::GENERIC);
