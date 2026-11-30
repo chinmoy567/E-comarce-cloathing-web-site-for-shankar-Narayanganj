@@ -226,6 +226,10 @@ Alpine.data('variantSelector', () => ({
     attributeCount: 0,
     selected: {},
     defaults: {},
+    message: '',
+    added: false,
+    failed: false,
+    adding: false,
     init() {
         const d = this.$root.dataset;
         this.variants = JSON.parse(d.variants || '[]');
@@ -260,6 +264,29 @@ Alpine.data('variantSelector', () => ({
         const { attribute, value } = button.dataset;
         if (this.selected[attribute] === value) delete this.selected[attribute];
         else this.selected[attribute] = value;
+        this.render();
+    },
+    get messageClass() {
+        return this.failed ? 'text-error' : 'text-accent';
+    },
+    async addToCart(event) {
+        const variant = this.current();
+        if (!variant || variant.isOutOfStock || this.adding) return;
+        this.adding = true;
+        this.added = false;
+        this.failed = false;
+        this.message = '';
+        this.render();
+        try {
+            const cart = await window.api('/api/cart/items', { method: 'POST', body: { variant_id: variant.id, quantity: 1 } });
+            this.message = 'Added to your cart.';
+            this.added = true;
+            window.announceCart(cart.itemCount);
+        } catch (e) {
+            this.failed = true;
+            this.message = e.message;
+        }
+        this.adding = false;
         this.render();
     },
     current() {
@@ -302,10 +329,94 @@ Alpine.data('variantSelector', () => ({
             stock.classList.toggle('text-error', out);
             stock.classList.toggle('text-accent', !out);
         }
+        // Add to Cart needs a complete choice of a variant that is in stock (the server re-checks everything).
+        const add = this.$root.querySelector('[data-action="add-to-cart"]');
+        const input = this.$root.querySelector('[data-variant-input]');
+        if (add && input) {
+            const ready = !!variant && !variant.isOutOfStock && !this.adding;
+            input.value = variant ? variant.id : '';
+            add.disabled = !ready;
+            add.setAttribute('aria-disabled', ready ? 'false' : 'true');
+        }
         const chat = this.$root.querySelector('[data-whatsapp]');
         if (chat) {
             const href = (variant && this.links.variants[variant.id]) || this.links.default;
             if (href) chat.setAttribute('href', href);
+        }
+    },
+}));
+
+// Cart (spec 09). The server computes every number; these components only send a change and show the
+// server's answer. The badge count is kept in localStorage with a timestamp so a page that sits in the
+// browser cache still shows the latest count for a minute (after that the server value wins).
+window.announceCart = (count) => {
+    try {
+        localStorage.setItem('cartCount', JSON.stringify({ n: count, t: Date.now() }));
+    } catch (e) {
+        // Storage can be blocked; the badge then corrects itself on the next page load.
+    }
+    window.dispatchEvent(new CustomEvent('cart-updated', { detail: { itemCount: count } }));
+};
+
+Alpine.data('cartBadge', () => ({
+    count: 0,
+    init() {
+        this.count = parseInt(this.$el.dataset.count || '0', 10);
+        try {
+            const stored = JSON.parse(localStorage.getItem('cartCount') || 'null');
+            // A recent change beats a page that may come from the 60 s browser cache.
+            if (stored && Date.now() - stored.t < 60000) this.count = stored.n;
+        } catch (e) {
+            // ignore unreadable storage
+        }
+        this.$el.hidden = false;
+    },
+    update(event) {
+        this.count = event.detail.itemCount;
+    },
+    get visible() {
+        return this.count > 0;
+    },
+    get label() {
+        return this.count > 99 ? '99+' : String(this.count);
+    },
+}));
+
+// The cart page: send one change (quantity or remove), then swap in the server-rendered cart region.
+Alpine.data('cartPage', () => ({
+    busy: false,
+    error: '',
+    async send(event) {
+        const form = event.target;
+        if (this.busy) return;
+        this.busy = true;
+        this.error = '';
+        const row = form.closest('li');
+        if (row) row.classList.add('opacity-60');
+        try {
+            const quantity = form.dataset.quantity;
+            await window.api(form.dataset.api, {
+                method: form.dataset.method,
+                body: quantity ? { quantity: parseInt(quantity, 10) } : undefined,
+            });
+        } catch (e) {
+            this.error = e.message;
+        }
+        await this.refresh();
+        this.busy = false;
+    },
+    async refresh() {
+        try {
+            const response = await fetch('/cart', { credentials: 'same-origin', headers: { Accept: 'text/html' } });
+            const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const next = doc.querySelector('#cart-region');
+            if (next) {
+                this.$refs.region.innerHTML = next.innerHTML;
+                this.$refs.region.dataset.itemCount = next.dataset.itemCount;
+                window.announceCart(parseInt(next.dataset.itemCount || '0', 10));
+            }
+        } catch (e) {
+            this.error = 'Could not refresh your cart. Reload the page.';
         }
     },
 }));

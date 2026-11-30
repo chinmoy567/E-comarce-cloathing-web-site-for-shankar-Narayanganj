@@ -18,16 +18,22 @@
             <a href="{{ url('/track-order') }}" class="text-text-primary hover:text-primary">Track Order</a>
         </nav>
 
-        <form action="{{ route('storefront.search') }}" method="GET" role="search" class="ml-auto hidden w-64 md:block">
+        <form action="{{ route('storefront.search') }}" method="GET" role="search" class="ml-auto hidden w-64 md:block md:mr-sm">
             <label for="header-search" class="sr-only">Search products</label>
             <input id="header-search" name="q" type="search" minlength="2" maxlength="100" placeholder="Search products" value="{{ request()->routeIs('storefront.search') ? request('q') : '' }}"
                    class="block min-h-11 w-full rounded border border-border px-md text-sm focus:border-2 focus:border-primary focus:outline-none">
         </form>
 
+        <a href="{{ route('cart') }}" aria-label="Cart"
+           class="relative ml-auto inline-flex size-11 items-center justify-center rounded text-text-primary hover:bg-surface md:ml-0">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h10.2L20 7H6"/><circle cx="9" cy="19.5" r="1.25"/><circle cx="17" cy="19.5" r="1.25"/></svg>
+            <x-cart-badge :count="$cartCount ?? 0" />
+        </a>
+
         {{-- The only entry point to accounts (02-customer 2). Checkout never links to them. --}}
         <a href="{{ auth('customer')->check() ? route('account.home') : route('auth.login') }}"
            aria-label="{{ auth('customer')->check() ? 'My account' : 'Sign in or create an account' }}"
-           class="ml-auto inline-flex size-11 items-center justify-center rounded text-text-primary hover:bg-surface md:ml-0">
+           class="inline-flex size-11 items-center justify-center rounded text-text-primary hover:bg-surface">
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>
         </a>
     </div>

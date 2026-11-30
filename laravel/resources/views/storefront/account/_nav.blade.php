@@ -3,6 +3,7 @@
         ['account.home', 'Account'],
         ['account.profile', 'Profile and address'],
         ['account.orders', 'My orders'],
+        ['account.wishlist', 'Wishlist'],
         ['account.password.edit', 'Change password'],
     ] as [$route, $label])
         <a href="{{ route($route) }}" @if (request()->routeIs($route)) aria-current="page" @endif

@@ -78,14 +78,28 @@
                 {{-- Stock-driven action row (12-whatsapp-contact §12.3): in stock = Buy Now + WhatsApp, out of stock = Add to Wishlist + WhatsApp. --}}
                 <div class="mt-2xl flex flex-col gap-sm md:flex-row" data-actions>
                     @if ($product['isOutOfStock'])
-                        <button type="button" data-action="wishlist" disabled aria-disabled="true"
-                                class="inline-flex min-h-12 w-full items-center justify-center rounded border-2 border-primary bg-white px-lg text-sm font-bold text-primary opacity-60 md:w-auto md:flex-1">Add to Wishlist</button>
+                        <x-wishlist-button :slug="$product['slug']" class="w-full md:w-auto md:flex-1" />
                     @else
+                        {{-- Add to Cart (spec 09). Works without JavaScript for a one-variant product; otherwise the picker fills in the variant. --}}
+                        <form method="POST" action="{{ route('cart.items.add') }}" x-on:submit.prevent="addToCart" class="w-full md:w-auto md:flex-1">
+                            @csrf
+                            {{-- Spec 18 attaches the AddToCart event after a successful add. --}}
+                            <input type="hidden" name="variant_id" data-variant-input value="{{ $hasAttributes ? '' : ($product['variants'][0]['id'] ?? '') }}">
+                            <input type="hidden" name="quantity" value="1">
+                            <button type="submit" data-action="add-to-cart" @if ($hasAttributes) disabled aria-disabled="true" @endif
+                                    class="inline-flex min-h-12 w-full items-center justify-center rounded border-2 border-primary bg-white px-lg text-sm font-bold text-primary hover:bg-primary hover:text-white disabled:opacity-60">Add to Cart</button>
+                        </form>
                         <button type="button" data-action="buy-now" disabled aria-disabled="true"
                                 class="inline-flex min-h-12 w-full items-center justify-center rounded bg-primary px-lg text-sm font-bold text-white opacity-60 md:w-auto md:flex-1">Buy Now</button>
                     @endif
                     <x-whatsapp-chat-button :href="$whatsapp['default']" />
                 </div>
+                @unless ($product['isOutOfStock'])
+                    <p role="status" aria-live="polite" x-show="message" x-cloak class="mt-sm text-sm" x-bind:class="messageClass">
+                        <span x-text="message"></span>
+                        <a x-show="added" x-cloak href="{{ route('cart') }}" class="ml-sm font-semibold text-primary underline">View cart</a>
+                    </p>
+                @endunless
 
                 @if (filled($product['description']))
                     <details class="mt-2xl rounded border border-border bg-white" open>

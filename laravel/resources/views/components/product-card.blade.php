@@ -1,7 +1,7 @@
 {{--
     THE product card (13-homepage-cms §13.9). Every listing (category, search, related, later the CMS
     carousels) uses this one component; do not reimplement it per section. $product is a PublicProductSummary.
-    The wishlist button appears once spec 09 adds the wishlist route; until then there is no dead control.
+    The wishlist action (spec 09) is the shared <x-wishlist-button>.
 --}}
 @props(['product', 'eager' => false])
 
@@ -23,10 +23,5 @@
     <div class="mt-sm">
         <x-price :price="$product['price']" :compare-at="$product['compareAtPrice']" />
     </div>
-    @if (Route::has('wishlist.toggle'))
-        <form method="POST" action="{{ route('wishlist.toggle', $product['slug']) }}" class="mt-md">
-            @csrf
-            <button type="submit" class="inline-flex min-h-11 w-full items-center justify-center rounded border border-primary px-lg text-sm font-semibold text-primary hover:bg-primary hover:text-white">Add to Wishlist</button>
-        </form>
-    @endif
+    <x-wishlist-button :slug="$product['slug']" class="mt-md" />
 </article>
