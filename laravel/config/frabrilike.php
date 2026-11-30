@@ -18,6 +18,8 @@ return [
             // Image uploads (spec 06). The reorder and alt-text routes keep the 100 KB limit.
             'admin/catalogue/products/*/images',
             'admin/catalogue/categories/*/image',
+            // CMS banner and hero images (spec 17).
+            'admin/homepage/images',
             // bKash payment screenshot (spec 11).
             'api/orders/*/payment-submission',
         ],

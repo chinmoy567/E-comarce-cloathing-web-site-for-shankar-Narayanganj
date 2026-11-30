@@ -5,10 +5,13 @@ use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\CategoryImageController;
+use App\Http\Controllers\Admin\CampaignController;
 use App\Http\Controllers\Admin\CouponController;
 use App\Http\Controllers\Admin\CourierConfigController;
 use App\Http\Controllers\Admin\CustomerController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\HomepageSectionController;
+use App\Http\Controllers\Admin\HomepageSupportController;
 use App\Http\Controllers\Admin\ManagerController;
 use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\PermissionCatalogueController;
@@ -169,6 +172,45 @@ Route::prefix('admin')->name('admin.')->middleware(UseAdminGuard::class)->group(
         Route::get('customers/{customer}', [CustomerController::class, 'show'])->middleware('can:customer.view')->whereUuid('customer')->name('customers.show');
         Route::get('customers/{customer}/orders', [CustomerController::class, 'orders'])->middleware('can:customer.view')->defaults('lists', true)->whereUuid('customer')->name('customers.orders');
         Route::patch('customers/{customer}', [CustomerController::class, 'update'])->middleware('can:customer.update')->whereUuid('customer')->name('customers.update');
+
+        // Homepage CMS (spec 17, 13-homepage-cms 13.12 to 13.14). One existing key, cms.manage, covers every route:
+        // view, create, edit, publish, reorder, delete, attach and preview. No new permission key. The preview is
+        // its own authenticated route and never a flag on the public page. The /content/* routes are the pages; the
+        // /homepage/* and /campaigns/* routes are the actions and their JSON.
+        Route::middleware('can:cms.manage')->group(function () {
+            Route::get('content/homepage', [HomepageSectionController::class, 'index'])->defaults('lists', true)->name('content.homepage.index');
+            Route::get('content/homepage/create', [HomepageSectionController::class, 'create'])->name('content.homepage.create');
+            Route::get('content/homepage/preview', [HomepageSupportController::class, 'preview'])->name('content.homepage.preview');
+            Route::get('content/homepage/{section}', [HomepageSectionController::class, 'edit'])->whereUuid('section')->name('content.homepage.edit');
+            Route::get('content/campaigns', [CampaignController::class, 'index'])->defaults('lists', true)->name('content.campaigns.index');
+            Route::get('content/campaigns/create', [CampaignController::class, 'create'])->name('content.campaigns.create');
+            Route::get('content/campaigns/{campaign}', [CampaignController::class, 'edit'])->whereUuid('campaign')->name('content.campaigns.edit');
+
+            Route::get('homepage/sections', [HomepageSectionController::class, 'index'])->defaults('lists', true)->name('homepage.sections.index');
+            Route::post('homepage/sections', [HomepageSectionController::class, 'store'])->name('homepage.sections.store');
+            Route::post('homepage/sections/reorder', [HomepageSectionController::class, 'reorder'])->name('homepage.sections.reorder');
+            Route::get('homepage/sections/{section}', [HomepageSectionController::class, 'show'])->whereUuid('section')->name('homepage.sections.show');
+            Route::patch('homepage/sections/{section}', [HomepageSectionController::class, 'update'])->whereUuid('section')->name('homepage.sections.update');
+            Route::delete('homepage/sections/{section}', [HomepageSectionController::class, 'destroy'])->whereUuid('section')->name('homepage.sections.destroy');
+            Route::get('homepage/sections/{section}/products', [HomepageSectionController::class, 'products'])->whereUuid('section')->name('homepage.sections.products');
+            Route::put('homepage/sections/{section}/products', [HomepageSectionController::class, 'syncProducts'])->whereUuid('section')->name('homepage.sections.products.sync');
+            Route::get('homepage/sections/{section}/categories', [HomepageSectionController::class, 'categories'])->whereUuid('section')->name('homepage.sections.categories');
+            Route::put('homepage/sections/{section}/categories', [HomepageSectionController::class, 'syncCategories'])->whereUuid('section')->name('homepage.sections.categories.sync');
+
+            Route::get('campaigns', [CampaignController::class, 'index'])->defaults('lists', true)->name('campaigns.index');
+            Route::post('campaigns', [CampaignController::class, 'store'])->name('campaigns.store');
+            Route::get('campaigns/{campaign}', [CampaignController::class, 'show'])->whereUuid('campaign')->name('campaigns.show');
+            Route::patch('campaigns/{campaign}', [CampaignController::class, 'update'])->whereUuid('campaign')->name('campaigns.update');
+            Route::delete('campaigns/{campaign}', [CampaignController::class, 'destroy'])->whereUuid('campaign')->name('campaigns.destroy');
+            Route::get('campaigns/{campaign}/products', [CampaignController::class, 'products'])->whereUuid('campaign')->name('campaigns.products');
+            Route::put('campaigns/{campaign}/products', [CampaignController::class, 'syncProducts'])->whereUuid('campaign')->name('campaigns.products.sync');
+            Route::get('campaigns/{campaign}/categories', [CampaignController::class, 'categories'])->whereUuid('campaign')->name('campaigns.categories');
+            Route::put('campaigns/{campaign}/categories', [CampaignController::class, 'syncCategories'])->whereUuid('campaign')->name('campaigns.categories.sync');
+
+            Route::post('homepage/images', [HomepageSupportController::class, 'image'])->name('homepage.images.store');
+            Route::get('cms/lookups/products', [HomepageSupportController::class, 'productLookup'])->defaults('lists', true)->name('cms.lookups.products');
+            Route::get('cms/lookups/categories', [HomepageSupportController::class, 'categoryLookup'])->defaults('lists', true)->name('cms.lookups.categories');
+        });
 
         // Private files: the permission depends on the file's owner, so it is checked inside the controller.
         Route::get('storage/private/{objectId}/url', PrivateFileUrlController::class)->whereUuid('objectId')->name('storage.private.url');

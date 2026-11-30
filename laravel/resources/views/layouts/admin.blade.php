@@ -47,6 +47,10 @@
                         @can('coupon.view')
                             <a href="{{ route('admin.coupons.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Coupons</a>
                         @endcan
+                        @can('cms.manage')
+                            <a href="{{ route('admin.content.homepage.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Homepage</a>
+                            <a href="{{ route('admin.content.campaigns.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Campaigns</a>
+                        @endcan
                         @can('system.configure')
                             <a href="{{ route('admin.shipping.index') }}" class="inline-flex min-h-11 items-center text-white hover:underline">Shipping</a>
                         @endcan

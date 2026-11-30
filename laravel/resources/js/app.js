@@ -8,6 +8,7 @@ import Alpine from '@alpinejs/csp';
 import { api, ApiError } from './api';
 import './checkout';
 import './customer-risk';
+import './cms';
 
 window.Alpine = Alpine;
 window.api = api;
