@@ -354,6 +354,8 @@
         "delivery_instructions": "text null",
         "bkash_transaction_id": "varchar(64) null",
         "idempotency_key": "varchar(100) null",
+        "request_fingerprint": "char(64) null",
+        "cart_fingerprint": "char(64) null",
         "payment_proof_object_id": "char(36) null",
         "last_payment_rejected_at": "datetime(6) null",
         "internal_note": "text null",

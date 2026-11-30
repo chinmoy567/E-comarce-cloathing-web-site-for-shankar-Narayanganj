@@ -126,6 +126,9 @@ final class CartPricingService
                 'quantity' => (int) $row['quantity'],
                 'unit_price' => Money::fromMinor($unit),
                 'line_total' => Money::fromMinor($total),
+                // Snapshotted onto order lines (spec 11); the coupon engine ignores them.
+                'product_name' => (string) $row['product_name'],
+                'variant_label' => $row['variant_label'] === null ? null : (string) $row['variant_label'],
             ];
         }
 

@@ -36,6 +36,9 @@
         <testsuite name="spec10">
             <directory>tests/spec-10-coupon</directory>
         </testsuite>
+        <testsuite name="spec11">
+            <directory>tests/spec-11-checkout</directory>
+        </testsuite>
         <testsuite name="spec21">
             <directory>tests/spec-21-shipping</directory>
         </testsuite>

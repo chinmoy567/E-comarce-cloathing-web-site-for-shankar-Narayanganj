@@ -2,12 +2,14 @@
 
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CouponController;
+use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ShippingController;
 use App\Http\Controllers\PrivateFileController;
 use App\Http\Controllers\Storefront\AccountController;
 use App\Http\Controllers\Storefront\AuthController;
 use App\Http\Controllers\Storefront\CartPageController;
 use App\Http\Controllers\Storefront\CatalogueController;
+use App\Http\Controllers\Storefront\CheckoutController;
 use App\Http\Controllers\Storefront\HomeController;
 use App\Http\Controllers\Storefront\ProductController;
 use App\Http\Controllers\Storefront\RobotsController;
@@ -74,6 +76,18 @@ Route::delete('cart/coupon', [CouponController::class, 'remove'])->name('cart.co
 */
 Route::get('api/shipping/quote', [ShippingController::class, 'quote'])->name('api.shipping.quote');
 Route::post('api/checkout/validate', [ShippingController::class, 'validateCheckout'])->middleware(LimitCouponGuessing::class)->name('api.checkout.validate');
+
+/*
+| Checkout (spec 11). Guest checkout is the default path: nothing here requires or even suggests an account
+| (02-customer 2). The pages are server-rendered; the JSON routes are what the page calls. Order creation and the
+| payment submission carry no price, total or status. The confirmation page opens only for the browser that placed
+| the order. The payment submission is proved by order number plus phone and has its own small limiter.
+*/
+Route::get('checkout', [CheckoutController::class, 'show'])->name('checkout');
+Route::get('checkout/confirmation/{orderNumber}', [CheckoutController::class, 'confirmation'])->where('orderNumber', '[A-Za-z0-9-]{6,40}')->name('checkout.confirmation');
+Route::get('api/checkout/config', [OrderController::class, 'config'])->name('api.checkout.config');
+Route::post('api/orders', [OrderController::class, 'store'])->name('api.orders.store');
+Route::post('api/orders/{orderNumber}/payment-submission', [OrderController::class, 'submitPayment'])->where('orderNumber', '[A-Za-z0-9-]{6,40}')->middleware('throttle:payment-submission')->name('api.orders.payment');
 
 // Private files (payment screenshots, spec 06): only through a signed, expiring link.
 Route::get('files/private/{objectId}', PrivateFileController::class)->whereUuid('objectId')->middleware('signed')->name('files.private');

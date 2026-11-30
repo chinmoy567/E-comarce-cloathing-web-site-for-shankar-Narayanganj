@@ -18,6 +18,8 @@ return [
             // Image uploads (spec 06). The reorder and alt-text routes keep the 100 KB limit.
             'admin/catalogue/products/*/images',
             'admin/catalogue/categories/*/image',
+            // bKash payment screenshot (spec 11).
+            'api/orders/*/payment-submission',
         ],
         'large_body_max_kb' => (int) env('REQUEST_LARGE_BODY_MAX_KB', 6144),
     ],
@@ -74,6 +76,7 @@ return [
         'guest-order-lookup' => ['max' => (int) env('RL_GUEST_LOOKUP_MAX', 5), 'ip_max' => (int) env('RL_GUEST_LOOKUP_IP_MAX', 20), 'minutes' => (int) env('RL_GUEST_LOOKUP_MINUTES', 15), 'backoff' => true, 'lockout_minutes' => (int) env('RL_GUEST_LOOKUP_LOCKOUT_MINUTES', 30)],
         'track-order' => ['max' => (int) env('RL_TRACK_ORDER_MAX', 10), 'ip_max' => (int) env('RL_TRACK_ORDER_IP_MAX', 30), 'minutes' => (int) env('RL_TRACK_ORDER_MINUTES', 15)],
         'coupon-validate' => ['max' => (int) env('RL_COUPON_VALIDATE_MAX', 10), 'ip_max' => (int) env('RL_COUPON_VALIDATE_IP_MAX', 30), 'minutes' => (int) env('RL_COUPON_VALIDATE_MINUTES', 10)],
+        'payment-submission' => ['max' => (int) env('RL_PAYMENT_SUBMISSION_MAX', 8), 'ip_max' => (int) env('RL_PAYMENT_SUBMISSION_IP_MAX', 30), 'minutes' => (int) env('RL_PAYMENT_SUBMISSION_MINUTES', 15)],
         'risk-check' => ['max' => (int) env('RL_RISK_CHECK_MAX', 3), 'ip_max' => (int) env('RL_RISK_CHECK_ACTOR_MAX', 20), 'minutes' => (int) env('RL_RISK_CHECK_MINUTES', 15)],
         'auth-ceiling' => ['max' => (int) env('RL_AUTH_CEILING_MAX', 100), 'minutes' => 1],
         'public-ceiling' => ['ip_max' => (int) env('RL_PUBLIC_CEILING_MAX', 60), 'minutes' => 1],
@@ -93,6 +96,17 @@ return [
         'max_images_per_product' => (int) env('PRODUCT_IMAGE_LIMIT', 10),
         // How long a signed link to a private file (a payment screenshot) works.
         'private_url_ttl_seconds' => (int) env('PAYMENT_PROOF_URL_TTL_SEC', 120),
+    ],
+
+    /*
+    | Spec 11: checkout. The bKash merchant number is a public payment instruction (customers must see it to pay),
+    | but it has no default: an unset number disables bKash instead of showing a wrong one.
+    */
+    'checkout' => [
+        'bkash_merchant_number' => env('BKASH_MERCHANT_NUMBER'),
+        'cod_enabled' => (bool) env('CHECKOUT_COD_ENABLED', true),
+        // A guest's last placed order stays readable on the confirmation page for this long (same session only).
+        'confirmation_minutes' => (int) env('CHECKOUT_CONFIRMATION_MINUTES', 60),
     ],
 
     'pagination' => [

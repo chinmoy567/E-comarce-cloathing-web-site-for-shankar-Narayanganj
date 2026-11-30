@@ -62,6 +62,12 @@ final class RateLimits
             self::ipLimit('coupon-validate', $r),
         ]);
 
+        // Guessing the phone of an order number is the attack here, so one order has its own small budget.
+        RateLimiter::for('payment-submission', fn (Request $r) => [
+            self::limit('payment-submission', (int) self::cfg('payment-submission', 'max'), 'order:'.Str::upper((string) $r->route('orderNumber'))),
+            self::ipLimit('payment-submission', $r),
+        ]);
+
         // "customer id + actor": one order's customer (the order number stands in) and one staff member.
         RateLimiter::for('risk-check', fn (Request $r) => [
             self::limit('risk-check', (int) self::cfg('risk-check', 'max'), 'order:'.Str::upper((string) $r->route('orderNumber'))),

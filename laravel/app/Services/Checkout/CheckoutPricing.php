@@ -41,12 +41,16 @@ final class CheckoutPricing
 
         $discount = 0;
         $appliedCode = null;
+        $couponId = $couponType = $couponEligible = null;
         $message = null;
         if ($couponCode !== null && trim($couponCode) !== '') {
             $result = $this->coupons->validate(new CouponValidationInput($couponCode, $cart->lines, $customerId, $isRegistered, $now));
             if ($result->valid) {
                 $discount = Money::toMinor($result->discountAmount);
                 $appliedCode = $result->code;
+                $couponId = $result->couponId;
+                $couponType = $result->discountType;
+                $couponEligible = $result->eligibleSubtotal;
             }
             $message = $result->message;
         }
@@ -66,6 +70,9 @@ final class CheckoutPricing
             Money::fromMinor($subtotal - $discount + Money::toMinor($quote->amount)),
             $appliedCode,
             $message,
+            $couponId,
+            $couponType,
+            $couponEligible,
         );
     }
 }

@@ -6,6 +6,7 @@
  */
 import Alpine from '@alpinejs/csp';
 import { api, ApiError } from './api';
+import './checkout';
 
 window.Alpine = Alpine;
 window.api = api;
