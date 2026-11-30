@@ -17,4 +17,7 @@ Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3')
 // Spec 14: a shipment still CREATING past the timeout means a request died mid-call; unlock it (outcome unknown).
 Schedule::command('shipments:recover-stuck')->everyFiveMinutes()->withoutOverlapping();
 
+// Spec 15: poll couriers for status changes (a webhook is the fast path where a provider has one).
+Schedule::command('courier:poll')->everyFifteenMinutes()->withoutOverlapping();
+
 Schedule::command('carts:prune')->dailyAt('03:15')->withoutOverlapping();

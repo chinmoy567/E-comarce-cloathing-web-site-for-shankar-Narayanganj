@@ -3,11 +3,14 @@
 namespace App\Services\Courier\Adapters;
 
 use App\Enums\ShipmentStatus;
+use App\Enums\SyncSource;
 use App\Services\Courier\Contracts\CourierAdapter;
+use App\Services\Courier\Contracts\ReceivesWebhooks;
 use App\Services\Courier\CourierCallException;
 use App\Services\Courier\Data\CancelResult;
 use App\Services\Courier\Data\CourierShipmentRequest;
 use App\Services\Courier\Data\CourierShipmentResult;
+use App\Services\Courier\Data\CourierStatusUpdate;
 use App\Services\Courier\Data\NormalizedTracking;
 
 /**
@@ -32,9 +35,10 @@ use App\Services\Courier\Data\NormalizedTracking;
  * Duplicate safety: Steadfast refuses an invoice it has already booked, so a retry after an unknown outcome cannot
  * create a second parcel. When it says the invoice exists, the existing parcel is looked up by invoice and adopted.
  *
- * The webhook (verify and parse) belongs to spec 15. Credentials come from .env only and never appear in a message.
+ * The webhook (spec 15): `Authorization: Bearer <token>` compared in constant time with STEADFAST_WEBHOOK_TOKEN, and an
+ * `X-Signature` (hex HMAC-SHA256 of the raw body keyed by the same token) must match as well. Credentials come from .env only and never appear in a message.
  */
-final class SteadfastAdapter implements CourierAdapter
+final class SteadfastAdapter implements CourierAdapter, ReceivesWebhooks
 {
     use SendsProviderRequests;
 
@@ -218,6 +222,51 @@ final class SteadfastAdapter implements CourierAdapter
     // ---- internals ---------------------------------------------------------------------------------------------
 
     /** @return array{base_url: string, api_key: string, secret_key: string}|null */
+    public function verifyWebhook(string $rawBody, array $headers): bool
+    {
+        $token = (string) config('services.steadfast.webhook_token');
+        if ($token === '') {
+            return false;
+        }
+        $value = $this->header($headers, 'authorization');
+        if (! hash_equals('Bearer '.$token, $value)) {
+            return false;
+        }
+        $signature = $this->header($headers, 'x-signature');
+
+        return $signature !== '' && hash_equals(hash_hmac('sha256', $rawBody, $token), strtolower(trim($signature)));
+    }
+
+    public function parseWebhook(string $courierCode, string $rawBody, array $headers): array
+    {
+        $event = json_decode($rawBody, true);
+        if (! is_array($event) || array_is_list($event)) {
+            throw new \InvalidArgumentException('Webhook body is not an object.');
+        }
+        // Only delivery_status carries a parcel status; every other event is acknowledged and ignored.
+        if (($event['notification_type'] ?? null) !== 'delivery_status') {
+            return [];
+        }
+        $id = $this->idOf($event['consignment_id'] ?? null);
+        if ($id === null) {
+            throw new \InvalidArgumentException('delivery_status event without consignment_id.');
+        }
+        $occurredAt = $this->toIso($event['updated_at'] ?? null);
+        $key = trim($this->header($headers, 'idempotency-key'));
+        $eventId = $key !== '' ? mb_substr($key, 0, 200) : $id.'|'.(string) ($event['status'] ?? '').'|'.($occurredAt ?? '');
+        $c = self::classifyStatus($event['status'] ?? null);
+
+        return [new CourierStatusUpdate($courierCode, $id, $c['status'], SyncSource::WEBHOOK, $eventId, $occurredAt, $c['attention'])];
+    }
+
+    /** @param array<string, mixed> $headers lower-case names, as Symfony's HeaderBag::all() gives them */
+    private function header(array $headers, string $name): string
+    {
+        $v = $headers[$name] ?? '';
+
+        return (string) (is_array($v) ? ($v[0] ?? '') : $v);
+    }
+
     private function credentials(): ?array
     {
         $s = (array) config('services.steadfast', []);

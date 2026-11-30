@@ -127,6 +127,10 @@ return [
         'default_parcel_weight_grams' => (int) env('DEFAULT_PARCEL_WEIGHT_GRAMS', 500),
         'creating_timeout_minutes' => (int) env('SHIPMENT_CREATING_TIMEOUT_MINUTES', 10),
         'call_timeout_seconds' => (int) env('COURIER_CALL_TIMEOUT_SECONDS', 12),
+        // Spec 15: one polling run looks at this many parcels, and a shipment is refreshed from its courier at most once
+        // per TTL however many visitors ask (the public Track Order page cannot hammer a provider, 04-courier 4.16).
+        'poll_batch_size' => (int) env('COURIER_POLL_BATCH_SIZE', 25),
+        'track_refresh_ttl_seconds' => (int) env('TRACK_REFRESH_TTL_SECONDS', 300),
     ],
 
     'pagination' => [

@@ -51,6 +51,9 @@
         <testsuite name="spec14">
             <directory>tests/spec-14-courier</directory>
         </testsuite>
+        <testsuite name="spec15">
+            <directory>tests/spec-15-tracking</directory>
+        </testsuite>
         <testsuite name="spec19">
             <directory>tests/spec-19-whatsapp</directory>
         </testsuite>
