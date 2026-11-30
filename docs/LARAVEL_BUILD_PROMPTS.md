@@ -894,7 +894,7 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 12: Coupons (spec 10)
 - [x] Step 13: Shipping fee (spec 21)
 - [x] Step 14: Checkout and order creation (spec 11)
-- [ ] Step 15: Order state machine (spec 12)
+- [x] Step 15: Order state machine (spec 12)
 - [ ] Step 16: Admin order panel (spec 13)
 - [ ] Step 17: Courier: Pathao, Steadfast (spec 14)
 - [ ] Step 18: Tracking and guest lookup (spec 15)
