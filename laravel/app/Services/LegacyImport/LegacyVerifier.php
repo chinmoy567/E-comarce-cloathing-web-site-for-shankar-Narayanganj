@@ -300,18 +300,30 @@ final class LegacyVerifier
         return $this->result('Coupon usage_count equals its usage rows', $notes);
     }
 
+    /**
+     * The old site created a shipment row on the first courier attempt, so older orders have none. The app reads a
+     * missing row as NOT_CREATED and creates it on first use (ShipmentService::lockShipment), so zero rows is valid;
+     * the unique order_id key makes more than one impossible, which is still checked.
+     */
     private function oneShipmentPerOrder(): array
     {
-        $rows = DB::select(
+        $many = DB::select(
             'SELECT o.order_number, COUNT(s.id) AS shipments
-               FROM orders o LEFT JOIN shipments s ON s.order_id = o.id
-              GROUP BY o.id, o.order_number HAVING COUNT(s.id) <> 1'
+               FROM orders o JOIN shipments s ON s.order_id = o.id
+              GROUP BY o.id, o.order_number HAVING COUNT(s.id) > 1'
+        );
+        $none = (int) DB::scalar('SELECT COUNT(*) FROM orders o WHERE NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)');
+
+        $result = $this->result(
+            'No order has more than one shipment row',
+            array_map(fn ($r) => "order {$r->order_number} has {$r->shipments} shipment rows", $many),
         );
 
-        return $this->result(
-            'Every order has exactly one shipment row',
-            array_map(fn ($r) => "order {$r->order_number} has {$r->shipments} shipment rows", $rows),
-        );
+        if ($none > 0 && $result['ok']) {
+            $result['notes'] = ["{$none} order(s) have no shipment row yet; the app treats them as NOT_CREATED and creates the row on first use"];
+        }
+
+        return $result;
     }
 
     private function orderTotals(): array

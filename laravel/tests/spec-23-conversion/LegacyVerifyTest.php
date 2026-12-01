@@ -109,10 +109,13 @@ it('fails when a coupon usage_count disagrees with its usage rows, unless the ow
         ->and(failedChecks(verify($this->dir, ['approveUsageCountDifferences' => true])))->not->toContain('Coupon usage_count equals its usage rows');
 });
 
-it('fails when an order has no shipment row', function () {
+it('accepts an order with no shipment row (the app treats it as NOT_CREATED) but says so', function () {
     DB::table('shipments')->delete();
 
-    expect(failedChecks(verify($this->dir)))->toContain('Every order has exactly one shipment row');
+    $result = verify($this->dir);
+
+    expect(failedChecks($result))->not->toContain('No order has more than one shipment row')
+        ->and($result['No order has more than one shipment row']['notes'][0])->toContain('NOT_CREATED');
 });
 
 it('fails when a secret differs from the legacy token', function () {

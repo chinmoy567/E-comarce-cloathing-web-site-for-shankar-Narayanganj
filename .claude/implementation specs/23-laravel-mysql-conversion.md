@@ -400,7 +400,7 @@ MySQL computes it.
    against the CSV source, after normalising booleans, decimals and timestamps.
 4. **Integrity queries:** no orphan FKs (`LEFT JOIN … WHERE parent IS NULL`), every
    `coupons.usage_count` equals `COUNT(coupon_usages)` for that coupon (or the difference is
-   explained and approved), every order has exactly one shipment row, no order violates
+   explained and approved), no order has more than one shipment row (older orders may have none: the app treats a missing row as NOT_CREATED), no order violates
    `orders_total_composition_check` (§4.3), and every `shipments.status_sequence` matches its
    status.
 5. **Files:** every `storage_objects` row has a file on the right disk with the recorded
