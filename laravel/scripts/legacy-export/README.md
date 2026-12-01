@@ -23,7 +23,9 @@ put the old site in maintenance mode first.
 
 ```powershell
 cd laravel
-php artisan migrate:fresh --seed
+php artisan migrate:fresh
+# seed the reference data only (the full --seed adds homepage sections, which the import refuses):
+foreach ($s in 'PermissionSeeder','GeographySeeder','CourierSeeder','ShippingZoneSeeder') { php artisan db:seed --class=$s --force }
 $env:META_TOKEN_ENCRYPTION_KEY = '<the legacy key>'   # only this one run; unset it afterwards
 php artisan legacy:import C:\exports\rehearsal-1
 ```
@@ -35,6 +37,8 @@ php artisan legacy:import C:\exports\rehearsal-1
   when old orders break it (the command lists them first; show the list to the owner).
 - `$2b$` password hashes become `$2y$`. Meta tokens are decrypted with the legacy key and saved
   again with `APP_KEY`.
+
+(After `legacy:verify` passes, run `php artisan db:seed --class=HomepageSeeder` so the homepage is not empty.)
 
 ## 3. Verify
 
