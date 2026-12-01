@@ -64,8 +64,12 @@ Alpine.data('addressForm', () => ({
         this.division = this.$el.dataset.division || '';
         this.district = this.$el.dataset.district || '';
         this.filter();
+        // The district list follows the division through the model, so it does not depend on event order.
+        this.$watch('division', () => this.divisionChanged());
     },
     divisionChanged() {
+        // x-model may not have updated `division` yet when this runs, so read the select itself.
+        this.division = this.$el.querySelector('#division').value;
         this.district = '';
         this.filter();
     },

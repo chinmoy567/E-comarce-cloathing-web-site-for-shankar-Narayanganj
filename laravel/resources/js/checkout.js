@@ -57,6 +57,8 @@ Alpine.data('checkoutPage', () => ({
         this.key = newKey();
         try { this.lines = JSON.parse(d.lines || '[]'); } catch { this.lines = []; }
         this.filter();
+        // The district list follows the division through the model, so it does not depend on event order.
+        this.$watch('division', () => this.divisionChanged());
         this.refresh().then(() => this.trackCheckout());
     },
 
@@ -117,6 +119,8 @@ Alpine.data('checkoutPage', () => ({
         this.$nextTick(() => { select.value = this.district; });
     },
     divisionChanged() {
+        // Alpine's x-model on the select has not always updated `division` yet when this runs, so read the select.
+        this.division = this.$refs.form.elements.division.value;
         this.district = '';
         this.filter();
         this.refresh();

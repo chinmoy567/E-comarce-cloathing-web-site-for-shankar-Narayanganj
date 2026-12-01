@@ -39,7 +39,7 @@
 
             <div>
                 <label for="division" class="block text-xs font-semibold text-text-primary">Division <span class="text-error" aria-hidden="true">*</span></label>
-                <select id="division" name="division" required x-model="division" x-on:change="divisionChanged"
+                <select id="division" name="division" required x-model="division"
                         class="mt-xs block min-h-11 w-full rounded border px-md text-base focus:border-2 focus:border-primary focus:outline-none @error('division') border-2 border-error @else border-border @enderror">
                     <option value="">Choose a division</option>
                     @foreach ($geography as $g)

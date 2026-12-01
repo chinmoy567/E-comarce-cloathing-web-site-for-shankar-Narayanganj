@@ -59,7 +59,7 @@
 
                             <div>
                                 <label for="division" class="block text-xs font-semibold text-text-primary">Division <span class="text-error" aria-hidden="true">*</span></label>
-                                <select id="division" name="division" required x-model="division" x-on:change="divisionChanged" class="{{ $selectClass }}">
+                                <select id="division" name="division" required x-model="division" class="{{ $selectClass }}">
                                     <option value="">Choose a division</option>
                                     @foreach ($geography as $g)
                                         <option value="{{ $g['name'] }}">{{ $g['name'] }}</option>
