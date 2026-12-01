@@ -8,7 +8,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
 
-        <a href="{{ route('home') }}" class="text-xl font-bold tracking-tight text-primary">{{ config('site.name') }}</a>
+        <a href="{{ route('home') }}" class="text-xl font-bold tracking-tight text-primary max-md:inline-flex max-md:min-h-[44px] max-md:items-center">{{ config('site.name') }}</a>
 
         <nav aria-label="Main" class="ml-2xl hidden items-center gap-lg text-sm font-semibold md:flex">
             <a href="{{ route('storefront.products') }}" class="text-text-primary hover:text-primary">Shop</a>

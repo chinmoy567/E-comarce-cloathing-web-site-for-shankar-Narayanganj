@@ -2,8 +2,8 @@
     <div class="mx-auto flex max-w-page flex-col gap-lg px-lg py-2xl text-sm text-text-secondary md:flex-row md:items-center md:justify-between">
         <p>&copy; {{ now('Asia/Dhaka')->year }} {{ config('site.name') }} &middot; {{ config('site.domain') }}</p>
         <nav aria-label="Footer" class="flex flex-wrap gap-x-lg gap-y-sm font-semibold">
-            <a href="{{ route('storefront.products') }}" class="hover:text-primary">All products</a>
-            <a href="{{ route('storefront.track-order') }}" class="hover:text-primary">Track Order</a>
+            <a href="{{ route('storefront.products') }}" class="hover:text-primary max-md:inline-flex max-md:min-h-[44px] max-md:items-center">All products</a>
+            <a href="{{ route('storefront.track-order') }}" class="hover:text-primary max-md:inline-flex max-md:min-h-[44px] max-md:items-center">Track Order</a>
         </nav>
     </div>
 </footer>
