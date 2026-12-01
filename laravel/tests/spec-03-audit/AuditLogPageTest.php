@@ -48,3 +48,13 @@ it('rejects a page size over 100 and unknown filters', function () {
 it('sends a signed-out visitor to the login page', function () {
     $this->get('/admin/audit-logs')->assertRedirect('/admin/login');
 });
+
+describe('admin sign-in page (browser test finding)', function () {
+    it('binds the button to a name the form actually has, so Alpine raises no error', function () {
+        $html = $this->get('/admin/login')->assertOk()->getContent();
+
+        expect($html)->toContain('x-data="submitOnce"')
+            ->and($html)->toContain('x-bind:disabled="busy"')
+            ->and($html)->not->toContain('x-bind:disabled="blocked"');
+    });
+});

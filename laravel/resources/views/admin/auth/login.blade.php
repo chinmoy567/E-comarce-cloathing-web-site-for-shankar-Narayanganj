@@ -35,7 +35,7 @@
                 <p class="text-sm text-text-secondary" x-show="locked" aria-live="polite">You can try again in <span x-text="label"></span>.</p>
             @endisset
 
-            <button type="submit" x-bind:disabled="blocked"
+            <button type="submit" x-bind:disabled="{{ isset($retryAfter) ? 'blocked' : 'busy' }}"
                     class="inline-flex min-h-11 w-full items-center justify-center rounded bg-primary px-lg font-semibold text-white hover:bg-primary-hover active:bg-primary-active disabled:opacity-60">
                 Sign in
             </button>
