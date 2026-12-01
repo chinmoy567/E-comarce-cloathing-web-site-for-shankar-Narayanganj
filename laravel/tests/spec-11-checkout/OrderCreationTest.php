@@ -502,7 +502,8 @@ describe('checkout pages', function () {
 
         $html = $this->asGuest($cookie)->get('/checkout')->assertOk()->getContent();
 
-        expect($html)->toContain('fixed inset-x-0 bottom-14 z-30')->and($html)->not->toContain('fixed inset-x-0 bottom-0 z-30');
+        expect($html)->toContain('fixed inset-x-0 bottom-14 z-30 border-t border-border bg-white p-md md:static')
+            ->and($html)->not->toContain('fixed inset-x-0 bottom-0 z-30 border-t border-border bg-white p-md md:static');
     });
 
     it('opens the checkout page with the server-side summary for a guest, with no account prompt', function () {
