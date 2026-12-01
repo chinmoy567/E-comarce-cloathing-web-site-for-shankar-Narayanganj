@@ -189,8 +189,8 @@
                     <p x-show="hasError" x-cloak x-text="error" role="alert" class="mt-md text-sm text-error"></p>
                 </section>
 
-                {{-- Sticky actions --}}
-                <div class="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-white p-md md:static md:border-0 md:bg-transparent md:p-0">
+                {{-- Sticky actions. On a phone the bar sits above the 56px bottom tabs (bottom-14); at bottom-0 the tabs covered Back / Continue. --}}
+                <div class="fixed inset-x-0 bottom-14 z-30 border-t border-border bg-white p-md md:static md:border-0 md:bg-transparent md:p-0">
                     <div class="mx-auto flex max-w-page gap-sm">
                         <button type="button" x-show="notStep1" x-cloak x-on:click="back" class="min-h-12 shrink-0 rounded border border-border bg-white px-lg font-semibold text-text-primary hover:bg-surface">Back</button>
                         <button type="button" x-show="notLast" x-on:click="next" class="min-h-12 w-full rounded bg-primary px-lg font-bold text-white hover:bg-primary-hover">Continue</button>

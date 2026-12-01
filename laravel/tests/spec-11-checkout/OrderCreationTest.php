@@ -497,6 +497,14 @@ describe('what a customer can never set (security §3)', function () {
 });
 
 describe('checkout pages', function () {
+    it('keeps the Back / Continue bar above the 56px phone tabs so a customer can tap it (phone-width finding)', function () {
+        [$cookie] = guestWithCart($this, '700.00', 2);
+
+        $html = $this->asGuest($cookie)->get('/checkout')->assertOk()->getContent();
+
+        expect($html)->toContain('fixed inset-x-0 bottom-14 z-30')->and($html)->not->toContain('fixed inset-x-0 bottom-0 z-30');
+    });
+
     it('opens the checkout page with the server-side summary for a guest, with no account prompt', function () {
         [$cookie] = guestWithCart($this, '700.00', 2);
 
