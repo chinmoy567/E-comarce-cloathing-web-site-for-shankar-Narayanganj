@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductAttributeValue;
 use App\Models\ProductImage;
+use App\Support\HtmlSanitizer;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -241,7 +242,8 @@ final class PublicProductService
         $crumbs[] = ['name' => $category->name, 'slug' => $category->slug];
 
         $detail = $this->summary($product) + [
-            'description' => $product->description,
+            // Cleaned again on the way out: rows that bypassed the admin form (the legacy import) may hold unsanitized HTML.
+            'description' => $product->description === null ? null : HtmlSanitizer::clean($product->description),
             'images' => $product->images->map(fn (ProductImage $i) => $this->image($i))->values()->all(),
             'attributes' => $attributes,
             'variants' => $variantRows,

@@ -420,3 +420,18 @@ describe('caching headers', function () {
         $this->get('/')->assertSee('New Name')->assertDontSee('Old Name');
     });
 });
+
+describe('stored descriptions are sanitized again on output (security review)', function () {
+    it('never prints script or event-handler HTML that reached the table without the admin form', function () {
+        $product = $this->makeProduct(['name' => 'Legacy Panjabi']);
+        DB::table('products')->where('id', $product->id)->update([
+            'description' => '<p>Soft cotton</p><script>alert(1)</script><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a>',
+        ]);
+
+        $html = $this->get("/product/{$product->slug}")->assertOk()->assertSee('Soft cotton', false)->getContent();
+
+        expect($html)->not->toContain('<script>alert(1)')
+            ->and($html)->not->toContain('onerror')
+            ->and($html)->not->toContain('javascript:alert');
+    });
+});
