@@ -55,6 +55,8 @@ Each legacy file and where the same rule is asserted in Pest:
 None of the legacy cases turned out to be missing, so nothing legacy was ported. The Step 24 review and
 browser test added new regression cases instead (see the Step 24 line in `LARAVEL_BUILD_PROMPTS.md`).
 
+Added in the second half of Step 24: `PurchaseEventTest` (server event_id equals the confirmation page id), `SecurityHeadersTest` (Pixel image host allowed, error beacon not), `PhoneTapTargetsTest`, `OldPageParityTest` (same title, description and canonical as the old Next.js pages). The spec-23 suite (`SchemaParityTest`, `CheckConstraintsTest`, `LegacyImportTest`) now also passes on MariaDB 10.6.21.
+
 ## Not done
 
 A line-by-line comparison of every assertion in the 130 legacy files. If the owner wants that, it is a
