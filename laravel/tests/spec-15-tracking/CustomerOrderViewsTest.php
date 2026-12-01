@@ -311,3 +311,11 @@ describe('status labels and navigation (acceptance 21, test 17)', function () {
             ->assertSee('Look up your order')->assertDontSee('Tracking ID:');
     });
 });
+
+describe('confirmation page ownership (security review)', function () {
+    it('refuses a guest order confirmation to a browser that did not place it', function () {
+        $order = lookupOrder($this);
+
+        $this->get('/checkout/confirmation/'.$order->order_number)->assertNotFound();
+    });
+});
