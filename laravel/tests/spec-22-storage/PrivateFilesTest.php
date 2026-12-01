@@ -102,7 +102,9 @@ describe('the file route', function () {
     it('refuses a tampered signature and a link for another file', function () {
         $url = app(StorageService::class)->temporaryUrl($this->proof);
 
-        $this->get(preg_replace('/signature=\w/', 'signature=0', $url))->assertForbidden();
+        // Always change the first signature character (a fixed '0' left the URL intact 1 time in 16).
+        $tampered = preg_replace_callback('/signature=(\w)/', fn ($m) => 'signature='.($m[1] === '0' ? '1' : '0'), $url);
+        $this->get($tampered)->assertForbidden();
 
         $other = app(StorageService::class)->storeImage($this->jpegUpload(), 'private', 'payment', 'order-2', null);
         $this->get(str_replace($this->proof->id, $other->id, $url))->assertForbidden();
