@@ -59,7 +59,7 @@ return new class extends Migration
             // order_id has an ON DELETE SET NULL FK, which MySQL refuses under a
             // stored generated column.
             $table->string('purchase_once_key', 120)->nullable()
-                ->virtualAs("IF(event_name = 'Purchase' AND order_id IS NOT NULL, CONCAT(order_id, ':', COALESCE(pixel_id, '')), NULL)");
+                ->virtualAs("IF(event_name = 'Purchase' AND order_id IS NOT NULL, CONCAT(TRIM(order_id), ':', COALESCE(pixel_id, '')), NULL)");
 
             $table->unique('purchase_once_key', 'meta_event_log_purchase_once_per_pixel_key');
             $table->index('event_id', 'meta_event_log_event_id_idx');

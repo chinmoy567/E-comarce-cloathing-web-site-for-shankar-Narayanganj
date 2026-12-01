@@ -35,7 +35,7 @@ return new class extends Migration
             // VIRTUAL, not STORED: MySQL refuses a stored generated column whose base
             // column (user_id) has an ON DELETE CASCADE foreign key.
             $table->string('live_key', 80)->nullable()
-                ->virtualAs("IF(consumed_at IS NULL AND invalidated_at IS NULL, CONCAT(purpose, ':', user_id), NULL)");
+                ->virtualAs("IF(consumed_at IS NULL AND invalidated_at IS NULL, CONCAT(purpose, ':', TRIM(user_id)), NULL)");
 
             $table->unique('live_key', 'one_time_codes_one_live_per_user_key');
             // The "N requests per account per window" count.

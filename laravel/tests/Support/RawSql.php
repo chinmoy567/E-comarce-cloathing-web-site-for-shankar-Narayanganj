@@ -28,7 +28,9 @@ final class RawSql
         try {
             DB::transaction(fn () => $write());
         } catch (QueryException $e) {
-            Assert::assertSame($errorCode, $e->errorInfo[1] ?? null, 'Unexpected MySQL error: '.$e->getMessage());
+            // MariaDB reports a CHECK violation as 4025 where MySQL says 3819.
+            $accepted = $errorCode === self::CHECK_VIOLATION ? [self::CHECK_VIOLATION, 4025] : [$errorCode];
+            Assert::assertContains($e->errorInfo[1] ?? null, $accepted, 'Unexpected MySQL error: '.$e->getMessage());
             Assert::assertMatchesRegularExpression('/'.$constraint.'/', $e->getMessage());
 
             return;

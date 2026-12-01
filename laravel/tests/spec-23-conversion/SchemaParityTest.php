@@ -35,7 +35,12 @@ function liveSchema(): array
             continue;
         }
         $generated = str_contains($row->e, 'STORED') ? ' stored' : (str_contains($row->e, 'VIRTUAL') ? ' virtual' : '');
-        $schema[$row->t][$row->c] = $row->ty.($row->n === 'YES' ? ' null' : '').$generated;
+        // MariaDB prints integer display widths (int(11), tinyint(4)) and keeps JSON as longtext; MySQL 8 does neither.
+        $type = preg_replace('/\b(tinyint|smallint|int|bigint)\((?!1\))\d+\)/', '$1', $row->ty);
+        if ($type === 'longtext' && (expectedSchema()[$row->t][$row->c] ?? '') !== '' && str_starts_with(expectedSchema()[$row->t][$row->c], 'json')) {
+            $type = 'json';
+        }
+        $schema[$row->t][$row->c] = $type.($row->n === 'YES' ? ' null' : '').$generated;
     }
 
     return $schema;

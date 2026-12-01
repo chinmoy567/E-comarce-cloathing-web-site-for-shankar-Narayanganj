@@ -160,7 +160,7 @@ return new class extends Migration
             // At most one primary image per product (replaces UNIQUE (product_id) WHERE
             // is_primary). VIRTUAL, not STORED: MySQL refuses a stored generated column
             // whose base column has an ON DELETE CASCADE foreign key.
-            $table->uuid('primary_product_id')->nullable()->virtualAs('IF(is_primary, product_id, NULL)');
+            $table->uuid('primary_product_id')->nullable()->virtualAs('IF(is_primary, TRIM(product_id), NULL)');
             $table->dateTime('created_at', 6)->useCurrent();
 
             $table->index('product_id', 'product_images_product_id_idx');

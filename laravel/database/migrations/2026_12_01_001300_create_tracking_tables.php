@@ -33,7 +33,7 @@ return new class extends Migration
             // NULL shipment_id gives NULL, as in PostgreSQL. VIRTUAL: shipment_id has an
             // ON DELETE SET NULL FK, which MySQL refuses under a stored generated column.
             $table->string('applied_dedupe_key', 255)->nullable()
-                ->virtualAs("IF(applied, CONCAT(shipment_id, ':', dedupe_key), NULL)");
+                ->virtualAs("IF(applied, CONCAT(TRIM(shipment_id), ':', dedupe_key), NULL)");
 
             $table->unique('applied_dedupe_key', 'shipment_sync_events_applied_uq');
 

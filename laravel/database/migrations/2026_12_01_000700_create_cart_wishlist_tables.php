@@ -31,7 +31,7 @@ return new class extends Migration
             $table->dateTime('updated_at', 6)->useCurrent()->useCurrentOnUpdate();
             // Exactly one ACTIVE cart per customer. VIRTUAL: customer_id has an
             // ON DELETE CASCADE FK, which MySQL refuses under a stored generated column.
-            $table->uuid('active_customer_id')->nullable()->virtualAs("IF(status = 'ACTIVE', customer_id, NULL)");
+            $table->uuid('active_customer_id')->nullable()->virtualAs("IF(status = 'ACTIVE', TRIM(customer_id), NULL)");
 
             $table->unique('token_hash', 'carts_token_hash_key');
             $table->unique('active_customer_id', 'carts_one_active_per_customer_key');
