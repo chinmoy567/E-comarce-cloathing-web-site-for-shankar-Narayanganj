@@ -30,3 +30,12 @@ it('also sets them on error responses', function () {
 it('does not send HSTS outside production', function () {
     $this->getJson('/api/health')->assertHeaderMissing('Strict-Transport-Security');
 });
+
+// Step 24 decision: the Meta Pixel's own error beacon (an image from connect.facebook.net) stays blocked. Tracking goes to
+// www.facebook.com/tr, which img-src allows; the beacon is Meta diagnostics only, so widening img-src buys nothing.
+it('allows the Pixel tracking image but not connect.facebook.net as an image source', function () {
+    $csp = $this->getJson('/api/health')->headers->get('Content-Security-Policy');
+
+    preg_match('/img-src ([^;]+)/', $csp, $m);
+    expect($m[1])->toContain('https://www.facebook.com')->not->toContain('connect.facebook.net');
+});

@@ -60,6 +60,8 @@ class SecurityHeaders
             "default-src 'self'",
             'script-src '.implode(' ', $script),
             'style-src '.implode(' ', $style),
+            // The Pixel sends events as an image to www.facebook.com/tr. Its own error beacon (connect.facebook.net) is
+            // deliberately NOT allowed: diagnostics only, and it would widen img-src for no business value (Step 24).
             "img-src 'self' data: https://www.facebook.com",
             "font-src 'self'",
             'connect-src '.implode(' ', $connect),
