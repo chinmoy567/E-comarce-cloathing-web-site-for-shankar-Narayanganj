@@ -60,6 +60,9 @@ final class ExportFixture
         $admin = User::factory()->admin()->create(['password_hash' => self::LEGACY_HASH]);
         $manager = User::factory()->create(['password_hash' => self::LEGACY_HASH, 'created_by' => $admin->id]);
 
+        // A staff grant: granted_by is NOT NULL, so the importer must load it in the first pass.
+        DB::table('user_permissions')->insert(['id' => (string) Str::uuid(), 'user_id' => $manager->id, 'permission_key' => 'order.update', 'granted_by' => $admin->id]);
+
         $parent = Category::factory()->create(['created_by' => $admin->id]);
         $child = Category::factory()->create(['parent_id' => $parent->id]);
         $product = Product::factory()->create(['category_id' => $child->id, 'created_by' => $manager->id]);

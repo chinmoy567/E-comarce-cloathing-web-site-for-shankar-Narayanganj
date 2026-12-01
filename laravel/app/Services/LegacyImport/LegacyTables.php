@@ -42,7 +42,6 @@ final class LegacyTables
     public const DEFERRED_REFERENCES = [
         'categories' => ['parent_id'],
         'users' => ['created_by'],
-        'user_permissions' => ['granted_by'],
     ];
 
     /** Every row of these tables is spot-checked, not a sample (spec 23 §5.4 step 3). */
