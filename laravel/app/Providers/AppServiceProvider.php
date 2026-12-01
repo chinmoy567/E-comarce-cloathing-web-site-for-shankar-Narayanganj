@@ -21,12 +21,18 @@ use App\Services\Fraud\Providers\BdCourierProvider;
 use App\Services\Fraud\Providers\RiskCheckProvider;
 use App\Support\RateLimits;
 use App\Support\RequiredConfig;
+use Google\Client as GoogleClient;
+use Google\Service\Drive as GoogleDrive;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use League\Flysystem\Filesystem;
+use Masbug\Flysystem\GoogleDriveAdapter;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -51,6 +57,19 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Off-server backup disk on Google Drive. The closure runs only when the disk is first used, so nothing
+        // calls Google on a normal request.
+        Storage::extend('gdrive', function ($app, array $config) {
+            $client = new GoogleClient;
+            $client->setClientId($config['clientId']);
+            $client->setClientSecret($config['clientSecret']);
+            $client->fetchAccessTokenWithRefreshToken($config['refreshToken']);
+
+            $adapter = new GoogleDriveAdapter(new GoogleDrive($client), $config['folder'] ?: null);
+
+            return new FilesystemAdapter(new Filesystem($adapter, $config), $adapter, $config);
+        });
+
         // Fail fast, naming the missing env key (never its value).
         if (! RequiredConfig::shouldSkip($this->app->runningInConsole(), $_SERVER['argv'] ?? [])) {
             RequiredConfig::check();

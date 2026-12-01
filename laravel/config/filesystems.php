@@ -74,6 +74,19 @@ return [
             'report' => false,
         ],
 
+        // Google Drive (free 15 GB): off-server backup copy (BACKUP_OFFSITE_DISK=gdrive). Uses the owner's OAuth
+        // refresh token, not a service account (a service account has no quota on a personal Drive).
+        // `folder` is the ID of a Drive folder the owner created; every backup is written inside it.
+        'gdrive' => [
+            'driver' => 'gdrive',
+            'clientId' => env('GDRIVE_CLIENT_ID'),
+            'clientSecret' => env('GDRIVE_CLIENT_SECRET'),
+            'refreshToken' => env('GDRIVE_REFRESH_TOKEN'),
+            'folder' => env('GDRIVE_FOLDER_ID'),
+            'throw' => true,
+            'report' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),

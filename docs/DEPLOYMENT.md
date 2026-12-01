@@ -92,7 +92,22 @@ Policy (decision O-7): **14 daily database copies on the server, plus one copy o
   `BACKUP_KEEP_DATABASE` (default 14) and copies the new dump off the server.
 - `php artisan files:backup` archives `storage/app/public` and `storage/app/private` (product images and payment
   proofs, not the backups folder) to `frabrilike-files-YYYYMMDD.tar.gz`, keeps `BACKUP_KEEP_FILES` (default 8).
-- **Off-server copy (Cloudflare R2, no Amazon account).** R2 is Cloudflare's own storage and uses the S3 protocol, so the
+- **Off-server copy, Google Drive (free, no card).** The `gdrive` disk uploads into one Drive folder using the owner's
+  OAuth refresh token (a service account has no quota on a personal Drive). One-time setup:
+  1. Google Cloud Console → new project → enable *Google Drive API*.
+  2. *Google Auth Platform*: fill Branding (app name, homepage, a public privacy-policy URL, authorized domains), add the
+     `https://www.googleapis.com/auth/drive` scope, then **Publish app** so the status is *In production*. In *Testing*
+     the refresh token expires after 7 days and the backups silently stop.
+  3. *Clients* → create a **Web application** client with redirect URI `https://developers.google.com/oauthplayground`.
+  4. In the OAuth Playground use your own credentials (gear icon), authorize the `drive` scope with access type *Offline*,
+     exchange the code and copy the refresh token. Check the request shows your own `client_id`.
+  5. Create a Drive folder and copy its ID from the URL. In the server `.env` (never in git): `GDRIVE_CLIENT_ID`,
+     `GDRIVE_CLIENT_SECRET`, `GDRIVE_REFRESH_TOKEN`, `GDRIVE_FOLDER_ID` and `BACKUP_OFFSITE_DISK=gdrive`.
+     Then `php artisan config:cache`.
+  6. Run `php artisan db:backup`: it must print **Copied off the server** and the dump must appear in the folder under
+     `frabrilike/`. Verified locally on 2026-12-01. If uploads start failing with `invalid_grant`, the token was revoked
+     (for example at myaccount.google.com/permissions): repeat step 4.
+- **Alternative: Cloudflare R2.** It needs a payment card on the Cloudflare account. R2 is Cloudflare's own storage and uses the S3 protocol, so the
   `r2` disk in `config/filesystems.php` is ready. One-time setup:
   1. Cloudflare dashboard → *R2 Object Storage* → create a bucket, for example `frabrilike-backups`. Keep it private.
   2. *Manage R2 API Tokens* → create a token with **Object Read & Write** on that bucket only.
