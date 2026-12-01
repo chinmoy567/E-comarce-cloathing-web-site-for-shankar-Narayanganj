@@ -268,6 +268,8 @@ describe('plain uniques on nullable columns (§4.2 "WHERE col IS NOT NULL" rows)
         Order::factory()->create(['bkash_transaction_id' => 'TRX123']);
 
         RawSql::assertRejected(fn () => Order::factory()->create(['bkash_transaction_id' => 'TRX123']), RawSql::DUPLICATE_KEY, 'orders_bkash_transaction_id_key');
+        // Compared exactly, like PostgreSQL did: legacy '<script>' and '<SCRIPT>' test orders must both import.
+        Order::factory()->create(['bkash_transaction_id' => 'trx123']);
     });
 
     it('rejects a repeated idempotency key', function () {
