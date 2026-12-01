@@ -3,6 +3,7 @@
 @section('title', 'Track Order')
 
 @push('seo')
+    <x-seo title="Track Order" description="Track your parcel with the Order ID or Tracking ID from the courier." :canonical="site_url('track-order')" />
     <meta name="robots" content="noindex, nofollow">
 @endpush
 

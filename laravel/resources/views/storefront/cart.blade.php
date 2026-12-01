@@ -1,8 +1,9 @@
 @extends('layouts.storefront')
 
-@section('title', 'Cart')
+@section('title', 'Shopping Cart')
 
 @push('seo')
+    <x-seo title="Shopping Cart" description="Review your shopping cart" :canonical="site_url('cart')" />
     <meta name="robots" content="noindex, nofollow">
 @endpush
 

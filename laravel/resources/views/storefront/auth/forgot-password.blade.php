@@ -1,8 +1,9 @@
 @extends('layouts.storefront')
 
-@section('title', 'Reset your password')
+@section('title', 'Forgot Password')
 
 @push('seo')
+    <x-seo title="Forgot Password" description="Reset your Frabrilike account password" :canonical="site_url('auth/forgot-password')" />
     <meta name="robots" content="noindex, nofollow">
 @endpush
 

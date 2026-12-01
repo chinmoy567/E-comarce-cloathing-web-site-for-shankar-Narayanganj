@@ -1,8 +1,9 @@
 @extends('layouts.storefront')
 
-@section('title', 'Sign in')
+@section('title', 'Login')
 
 @push('seo')
+    <x-seo title="Login" description="Log in to your Frabrilike account" :canonical="site_url('auth/login')" />
     <meta name="robots" content="noindex, nofollow">
 @endpush
 

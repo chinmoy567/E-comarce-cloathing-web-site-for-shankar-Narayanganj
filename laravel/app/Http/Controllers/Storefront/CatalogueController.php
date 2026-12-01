@@ -21,7 +21,7 @@ class CatalogueController extends Controller
     public function products(ProductListRequest $request): View
     {
         return view('storefront.catalogue.list', $this->listData(
-            $request, $request->filterValues(), null, '/products', 'All products', 'Browse every product at '.config('site.name').'.',
+            $request, $request->filterValues(), null, '/products', 'Shop', 'Browse our collection of fashion and clothing',
         ));
     }
 

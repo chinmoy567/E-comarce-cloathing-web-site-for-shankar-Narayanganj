@@ -1,8 +1,9 @@
 @extends('layouts.storefront')
 
-@section('title', 'Look up your order')
+@section('title', 'Find Your Order')
 
 @push('seo')
+    <x-seo title="Find Your Order" description="Look up your order using your Order Number and phone number" :canonical="site_url('orders/lookup')" />
     <meta name="robots" content="noindex, nofollow">
 @endpush
 
