@@ -111,7 +111,7 @@ foreach ($key in ($money.Keys | Sort-Object)) {
     $manifest.money[$key] = (Invoke-Psql "SELECT COALESCE(SUM($c), 0)::numeric(18,2) FROM public.$t").Trim()
 }
 
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 (Join-Path $OutDir 'manifest.json')
+[System.IO.File]::WriteAllText((Join-Path $OutDir 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
 
 # Stored files: same object paths, under files/<bucket>/ (spec 23 5.2 step 5).
 if (-not $SkipFiles) {

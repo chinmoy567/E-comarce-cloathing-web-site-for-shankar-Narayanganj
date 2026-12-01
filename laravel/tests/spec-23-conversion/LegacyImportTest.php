@@ -183,6 +183,13 @@ it('refuses an export that is missing a table or the manifest', function () {
     expect(fn () => importFixture($this->dir))->toThrow(ImportException::class, 'manifest.json');
 });
 
+it('reads a manifest written by Windows PowerShell with a UTF-8 BOM', function () {
+    $file = $this->dir.'/manifest.json';
+    file_put_contents($file, "\xEF\xBB\xBF".file_get_contents($file));
+
+    expect((new ExportReader($this->dir))->manifest())->toHaveKey('tables');
+});
+
 it('refuses invalid JSON in a json column', function () {
     $header = (new ExportReader($this->dir))->header('audit_logs');
     $row = array_fill_keys($header, '\N');

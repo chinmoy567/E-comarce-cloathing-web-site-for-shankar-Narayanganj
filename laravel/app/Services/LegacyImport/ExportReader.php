@@ -29,7 +29,9 @@ final class ExportReader
         }
 
         try {
-            $manifest = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+            // Windows PowerShell 5.1 writes a UTF-8 BOM; json_decode rejects it.
+            $json = preg_replace('/^\xEF\xBB\xBF/', '', (string) file_get_contents($file));
+            $manifest = json_decode((string) $json, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             throw new ImportException('manifest.json is not valid JSON.');
         }
