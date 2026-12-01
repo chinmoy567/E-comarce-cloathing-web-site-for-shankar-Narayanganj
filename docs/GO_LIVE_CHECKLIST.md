@@ -42,3 +42,50 @@ Point DNS back to the old deployment and take it out of maintenance mode. Supaba
 - `user_permissions.granted_by` was loaded as null (the column is NOT NULL).
 - `orders.bkash_transaction_id` is now compared exactly (like PostgreSQL), so two legacy test orders (`<script>`, `<SCRIPT>`) import.
 - Older orders have no shipment row; the app treats that as NOT_CREATED, so the verify check now only fails on more than one.
+
+## Spec 23 acceptance criteria (checked 2026-12-01)
+
+Pass / Fail / Not verified. "Test" means a Pest test that passes in the full suite. Nothing here is signed off
+by the owner yet.
+
+| # | Criterion | Result | Evidence |
+| --- | --- | --- | --- |
+| 1 | Every §3.2 page is served by Laravel at the same URL, renders without JavaScript, passes the same checks as the Next.js page | **Not verified** (partly Pass) | Every §3.2 URL answers (200, or a redirect to sign-in for account/admin pages) except two that differed from the old site and are now fixed: old `/account/verify-email?token=` links and `GET /account/addresses` (commit 341bf78, tests in `ProfileTest`). Server-rendered content is covered by the storefront Pest tests. **Not done:** a side-by-side check against the running Next.js pages (the old frontend was not started). |
+| 2 | No Node, Redis or supervisor on the server | **Pass** (by inspection) | No `app/` code calls Node; Vite output in `public/build` is built locally. Not tested by deleting `node_modules`. |
+| 3 | `migrate:fresh --seed` on MySQL 8 and MariaDB 10.6; every §4.2 unique rejects a duplicate | **Pass on MySQL 8.4.9, Not verified on MariaDB 10.6** | `DB_DATABASE=frabrilike_scratch php artisan migrate:fresh --seed` finished with 58 tables and 47 permissions, live database untouched. MariaDB is not installed here. Uniques: `GeneratedColumnUniquesTest`. |
+| 4 | `legacy:verify` passes every check on the rehearsal import and the cut-over import | **Pass for the rehearsal, Not verified for the cut-over** | Rehearsal result recorded in this file (all green). The cut-over import has not happened. |
+| 5 | Customers, Managers and Admin sign in with their current passwords after import | **Not verified** | Test: `$2b$` hash verifies after the `$2y$` rewrite (`LegacyImportTest`). Live: the local Admin and Customer 1 sign in with the passwords in `userid_password.md`; `manager_test1` was **refused** with that file's password (account exists and is active). `manager_test2` and Customers 2 and 3 were not tried. Must be re-checked on the staging import. |
+| 6 | Every §5.21 rule holds; a direct status write is rejected | **Pass** | `spec-07-order-state-machine` suite, `StatusWriteGuardTest`; one browser confirm dropped stock from 10 to 9 once. |
+| 7 | Courier webhooks and the poll are idempotent | **Pass** | `CourierSyncTest` ("a webhook and a poll reporting the same transition apply it once"), webhook cases in `spec-14` / `spec-15`. No real courier was called. |
+| 8 | A confirmed order produces exactly one Purchase per enabled pixel, sent from the queue, same `event_id` as the browser event | **Partly verified** | Tests: `PurchaseEventTest` (one per pixel, same event_id, `purchase:<order number>` shared with the browser copy), and a new test that the queued Purchase is sent only by one `queue:work --stop-when-empty` run. Live: each of the two orders confirmed in the browser queued exactly one Purchase job. **Not done:** an actual send to Meta (deliberately not run: no queue worker against a real token). |
+| 9 | Limiters return 429 + `Retry-After`; counters survive across PHP processes | **Pass** | `RateLimitTest` (database cache store, "shared store" case). |
+| 10 | Payment proofs need `payment.view` or a signed link; no upload can run as PHP | **Pass** | `spec-22-storage` (`StorageServiceTest`, `ProductImagesTest`); the private file route has the `signed` middleware. |
+| 11 | Every public page has title, description, canonical, Open Graph, JSON-LD; sitemap and robots from Laravel | **Pass** | `SeoComponentTest`, `StorefrontSeoTest`; `/sitemap.xml` and `/robots.txt` return 200. |
+| 12 | Backup file appears and has been restored once | **Pass on this machine, Not verified on staging** | `php artisan db:backup` wrote a 68 KB gzip; it restored into a scratch database with equal row counts (orders 8, items 9, customers 7, users 4, products 5, variants 5, shipments 8, permissions 47) and 58 tables. The daily cron run on the real host is not checked. |
+| 13 | Brand is Frabrilike, domain frabrilike.com | **Pass** | No old spelling or placeholder brand in `app/`, `resources/`, `config/`, `routes/`; `SeoComponentTest` checks `og:site_name`. |
+
+### Tests required (spec 23)
+
+| # | Test | Result | Where |
+| ---: | --- | --- | --- |
+| 1 | Schema parity | Pass | `spec-23-conversion/SchemaParityTest` |
+| 2 | Generated-column uniques | Pass | `GeneratedColumnUniquesTest` |
+| 3 | `status_sequence` | Pass | `StatusSequenceTest` |
+| 4 | CHECK constraints | Pass | `CheckConstraintsTest` |
+| 5 | `carts` owner rule without CHECK | Pass | `spec-09-cart-wishlist/CartMergeTest` |
+| 6 | `section_type` immutability | Pass | `spec-13-homepage-cms/SectionTypeImmutableTest` |
+| 7 | Status write guard | Pass | `spec-07-order-state-machine/StatusWriteGuardTest` |
+| 8 | Password hash import | Pass | `LegacyImportTest` |
+| 9 | Meta token re-encryption | Pass | `LegacyImportTest` |
+| 10 | Import idempotence | Pass | `LegacyImportTest` |
+| 11 | `legacy:verify` catches problems | Pass | `LegacyVerifyTest` |
+| 12 | Timezone | Pass | `LegacyImportTest` (UTC round trip), `spec-20-analytics-reports/ReportsApiTest` (Dhaka day) |
+| 13 | Guards | Pass | `spec-06-rbac/AdminAuthTest`, `spec-01-auth/CustomerAuthTest` |
+| 14 | CSRF | Pass | `shared/CsrfTest` (419); webhook routes sit outside CSRF and need the provider secret (`spec-14`, `spec-15`) |
+| 15 | Rate limiter store | Pass | `spec-04-security/RateLimitTest` ("shared store") |
+| 16 | Queue via scheduler | Pass | `spec-08-analytics-meta/PurchaseEventTest` (new, runs `queue:work --stop-when-empty`); schedule entry in `BackupAndSchedulerTest` |
+| 17 | Uploads | Pass | `spec-22-storage` |
+| 18 | SEO | Pass | `shared/SeoComponentTest`, `spec-07-storefront/StorefrontSeoTest` |
+| 19 | Backup command | Pass | `BackupAndSchedulerTest` |
+
+Legacy test mapping: see `docs/LEGACY_TEST_MAPPING.md`.
