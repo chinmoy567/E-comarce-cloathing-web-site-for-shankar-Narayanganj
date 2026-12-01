@@ -258,6 +258,24 @@ describe('what leaves the platform (6.5, 6.6, acceptance 14, 15, 18)', function 
 });
 
 describe('the customer-facing Purchase id', function () {
+    it('sends every enabled pixel the same event_id that the confirmation page hands to the browser Pixel (Step 24 check)', function () {
+        $this->fakeMeta();
+        $this->savePixel('111111111111111');
+        $this->savePixel('222222222222222');
+        [$order] = $this->makeOrder(order: O::PENDING_CONFIRMATION, payment: P::PAID_VERIFIED);
+        $order->customer->forceFill(['phone_number' => $order->phone_number])->save();
+
+        confirm($this, $order);
+
+        $expected = 'purchase:'.$order->order_number;
+        $serverIds = collect($this->metaRequests())->map(fn ($r) => $r->data()['data'][0]['event_id']);
+        expect($serverIds)->toHaveCount(2)->and($serverIds->unique()->all())->toBe([$expected]);
+
+        $html = $this->post('/orders/lookup', ['order_number' => $order->order_number, 'phone_number' => $order->phone_number])
+            ->assertOk()->getContent();
+        expect(substr_count($html, $expected))->toBeGreaterThanOrEqual(1);
+    });
+
     it('is null until the order is confirmed, then purchase:<order number>, with the Pixel params (test 5)', function () {
         $this->fakeMeta();
         [$order] = $this->makeOrder(order: O::PENDING_CONFIRMATION, payment: P::PAID_VERIFIED);
