@@ -277,3 +277,23 @@ describe('the customer-facing Purchase id', function () {
             ->and(array_keys($after['purchasePixel']['params']))->toBe(['content_type', 'content_ids', 'contents', 'num_items', 'value', 'currency']);
     });
 });
+
+describe('queue through the scheduler (spec 23 tests-required 16)', function () {
+    it('queues the Purchase on the database queue at CONFIRMED and sends it only when one queue:work --stop-when-empty run drains it', function () {
+        config(['queue.default' => 'database']);
+        $this->fakeMeta();
+        $this->savePixel('111111111111111');
+        [$order] = $this->makeOrder(order: O::PENDING_CONFIRMATION, payment: P::PAID_VERIFIED);
+
+        confirm($this, $order);
+
+        expect($this->metaRequests())->toBe([])
+            ->and(DB::table('jobs')->count())->toBe(1);
+
+        Artisan::call('queue:work', ['--stop-when-empty' => true, '--tries' => 1]);
+
+        expect($this->metaRequests())->toHaveCount(1)
+            ->and(DB::table('jobs')->count())->toBe(0)
+            ->and(purchaseLogs()->sole()->status)->toBe(MetaEventStatus::SENT);
+    });
+});
