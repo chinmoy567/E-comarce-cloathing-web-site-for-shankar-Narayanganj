@@ -278,7 +278,11 @@ Alpine.data('variantSelector', () => ({
     get messageClass() {
         return this.failed ? 'text-error' : 'text-accent';
     },
-    async addToCart(event) {
+    // Buy Now: the same add as Add to Cart, then straight to checkout. Plain method reference so the CSP build accepts it.
+    buyNow(event) {
+        return this.addToCart(event, true);
+    },
+    async addToCart(event, thenCheckout = false) {
         const variant = this.current();
         if (!variant || variant.isOutOfStock || this.adding) return;
         this.adding = true;
@@ -293,6 +297,11 @@ Alpine.data('variantSelector', () => ({
             window.announceCart(cart.itemCount, cart.version);
             // spec 18: only after the server accepted the line; ids and quantity only, the server prices it.
             if (window.FRABRILIKE_META) window.trackEvent(window.FRABRILIKE_META.events.ADD_TO_CART, { contentIds: [variant.id], contents: [{ id: variant.id, quantity: 1 }] });
+            if (thenCheckout === true) {
+                const buy = this.$root.querySelector('[data-action="buy-now"]');
+                window.location.assign((buy && buy.dataset.checkoutUrl) || '/checkout');
+                return;
+            }
         } catch (e) {
             this.failed = true;
             this.message = e.message;
@@ -348,6 +357,11 @@ Alpine.data('variantSelector', () => ({
             input.value = variant ? variant.id : '';
             add.disabled = !ready;
             add.setAttribute('aria-disabled', ready ? 'false' : 'true');
+            const buy = this.$root.querySelector('[data-action="buy-now"]');
+            if (buy) {
+                buy.disabled = !ready;
+                buy.setAttribute('aria-disabled', ready ? 'false' : 'true');
+            }
         }
         const chat = this.$root.querySelector('[data-whatsapp]');
         if (chat) {

@@ -435,3 +435,17 @@ describe('stored descriptions are sanitized again on output (security review)', 
             ->and($html)->not->toContain('javascript:alert');
     });
 });
+
+describe('Buy Now (phone-width browser test finding)', function () {
+    it('is an enabled, wired button for a one-variant in-stock product and points at checkout', function () {
+        $product = $this->makeProduct(['name' => 'Buy Now Panjabi']);
+
+        $html = $this->get("/product/{$product->slug}")->assertOk()->getContent();
+        preg_match('/<button[^>]*data-action="buy-now"[^>]*>/', $html, $m);
+
+        expect($m)->not->toBeEmpty()
+            ->and(preg_match('/\sdisabled[\s>=]/', $m[0]))->toBe(0)
+            ->and($m[0])->toContain('x-on:click="buyNow"')
+            ->and($m[0])->toContain('data-checkout-url="'.route('checkout').'"');
+    });
+});

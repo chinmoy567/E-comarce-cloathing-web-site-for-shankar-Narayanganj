@@ -93,8 +93,8 @@
                             <button type="submit" data-action="add-to-cart" @if ($hasAttributes) disabled aria-disabled="true" @endif
                                     class="inline-flex min-h-12 w-full items-center justify-center rounded border-2 border-primary bg-white px-lg text-sm font-bold text-primary hover:bg-primary hover:text-white disabled:opacity-60">Add to Cart</button>
                         </form>
-                        <button type="button" data-action="buy-now" disabled aria-disabled="true"
-                                class="inline-flex min-h-12 w-full items-center justify-center rounded bg-primary px-lg text-sm font-bold text-white opacity-60 md:w-auto md:flex-1">Buy Now</button>
+                        <button type="button" data-action="buy-now" x-on:click="buyNow" data-checkout-url="{{ route('checkout') }}" @if ($hasAttributes) disabled aria-disabled="true" @endif
+                                class="inline-flex min-h-12 w-full items-center justify-center rounded bg-primary px-lg text-sm font-bold text-white disabled:opacity-60 md:w-auto md:flex-1">Buy Now</button>
                     @endif
                     <x-whatsapp-chat-button :href="$whatsapp['default']" />
                 </div>
