@@ -162,6 +162,22 @@ final class AccountController extends Controller
         return redirect($target)->with($ok ? 'status' : 'error', $ok ? 'Your email address has been confirmed.' : 'That confirmation link is invalid or has expired.');
     }
 
+    /** Old Next.js link shape (?token=). Hands a well-formed token to the current route; anything else goes to the account page. */
+    public function legacyVerifyEmail(Request $request): RedirectResponse
+    {
+        $token = $request->query('token');
+
+        return is_string($token) && preg_match('/^[A-Za-z0-9]{48}$/', $token) === 1
+            ? redirect()->route('account.email.verify', ['token' => $token])
+            : redirect()->route('account.home');
+    }
+
+    /** The old site had a separate addresses page; the address form now lives on the profile page. */
+    public function addresses(): RedirectResponse
+    {
+        return redirect()->route('account.profile');
+    }
+
     /** Business refusals re-show the form with the message; API callers get the error envelope. */
     private function phoneFailure(Request $request, AppException $e): RedirectResponse
     {

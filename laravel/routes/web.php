@@ -139,12 +139,15 @@ Route::prefix('auth')->name('auth.')->group(function () {
 });
 
 // A token-bearing link from the confirmation email; works signed in or out.
+// The old Next.js site e-mailed /account/verify-email?token=...; links already in inboxes keep working.
+Route::get('account/verify-email', [AccountController::class, 'legacyVerifyEmail'])->middleware('throttle:public-ceiling')->name('account.email.verify.legacy');
 Route::get('account/verify-email/{token}', [AccountController::class, 'verifyEmail'])->where('token', '[A-Za-z0-9]{48}')->middleware('throttle:public-ceiling')->name('account.email.verify');
 
 Route::prefix('account')->name('account.')->middleware(['auth:customer', 'throttle:auth-ceiling'])->group(function () {
     Route::get('/', [AccountController::class, 'home'])->name('home');
     Route::get('me', [AccountController::class, 'me'])->name('me');
     Route::get('profile', [AccountController::class, 'showProfile'])->name('profile');
+    Route::get('addresses', [AccountController::class, 'addresses'])->name('addresses');
     Route::patch('profile', [AccountController::class, 'updateName'])->name('profile.update');
     Route::put('addresses', [AccountController::class, 'updateAddress'])->name('addresses.update');
     Route::get('change-password', [AccountController::class, 'showPassword'])->name('password.edit');

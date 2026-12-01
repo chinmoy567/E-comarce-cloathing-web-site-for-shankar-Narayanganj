@@ -116,3 +116,18 @@ describe('profile pages', function () {
         $this->get($path)->assertOk();
     })->with(['/account', '/account/profile', '/account/change-password', '/account/phone', '/account/email', '/account/orders']);
 });
+describe('old Next.js URLs (spec 23 acceptance 1)', function () {
+    it('sends the old ?token= confirmation link to the current verify route, and anything malformed to the account page', function () {
+        $token = str_repeat('a', 48);
+
+        $this->get('/account/verify-email?token='.$token)->assertRedirect(route('account.email.verify', ['token' => $token]));
+        $this->get('/account/verify-email?token=bad')->assertRedirect(route('account.home'));
+        $this->get('/account/verify-email')->assertRedirect(route('account.home'));
+    });
+
+    it('sends the old /account/addresses page to the profile page for a signed-in customer and to sign-in otherwise', function () {
+        $this->get('/account/addresses')->assertRedirect(route('auth.login'));
+
+        $this->actingAs(App\Models\User::factory()->customer()->create(), 'customer')->get('/account/addresses')->assertRedirect(route('account.profile'));
+    });
+});
