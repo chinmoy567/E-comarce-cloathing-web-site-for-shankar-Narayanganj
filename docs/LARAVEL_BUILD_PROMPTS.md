@@ -903,5 +903,5 @@ pass, the browser check passed, and everything is pushed.
 - [x] Step 21: Meta Pixel and CAPI (spec 18)
 - [x] Step 22: Reports (spec 20)
 - [x] Step 23: Scheduler, backups, deployment (spec 23 §10)
-- [ ] Step 24: Full test pass and staging practice run
+- [x] Step 24: Full test pass and staging practice run — 2340 tests pass, import+verify green, browser check passed (phone width, bKash, shipment screen not covered), see docs/GO_LIVE_CHECKLIST.md
 - [ ] Step 25: Go live and remove the old code
